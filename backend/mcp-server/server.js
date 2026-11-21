@@ -116,6 +116,8 @@ await provider.init();
 
 const app = express();
 
+app.set('trust proxy', 1);
+
 app.use(
   cors({
     exposedHeaders: ['Mcp-Session-Id', 'WWW-Authenticate'],
