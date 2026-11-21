@@ -8,7 +8,8 @@
     "preview": "vite preview",
     "test:e2e": "cypress run",
     "test:unit": "vitest",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "deploy": "bash scripts/deploy.sh"
   },
   "dependencies": {
     "@achrinza/node-ipc": "^10.1.11",
