@@ -1,7 +1,11 @@
 <?php
 
+require_once __DIR__ . '/../helpers/project.php';
+
 class AuthController
 {
+    private const AUTO_JOIN_PROJECT_IDS = ['TQG0RDaowmHfwBV9Tf3f', 'fqvfvByKZcQTz4ZNGXxY'];
+
     private function loginOtpMailBody(string $firstname, int $code): string
     {
         return "<html><body style='font-family: Arial, sans-serif; background: #f6f6f6; padding: 0; margin: 0;'>"
@@ -196,13 +200,16 @@ class AuthController
                 $img = 'avatar';
             }
 
-            if (query("INSERT INTO control_center_users (profileImg, firstname, lastname, email, password, login_with_google, loginToken, account_status) VALUES ('$img', '$first_name', '$last_name', '$email_adress', '$password', '$login_with_google', '$token', 'pending_verification')")) {
+            if (query("INSERT INTO control_center_users (profileImg, firstname, lastname, email, password, login_with_google, loginToken, account_status, email_2fa_enabled) VALUES ('$img', '$first_name', '$last_name', '$email_adress', '$password', '$login_with_google', '$token', 'active', '0')")) {
                 $userID_query = query("SELECT * FROM control_center_users WHERE email = '$email_adress'");
                 if ($userID_query && mysqli_num_rows($userID_query) == 1) {
                     $userID = fetch_assoc($userID_query)['userID'];
                     if ($login_with_google == 'true') {
                         $profile_img = escape_string($request->input('profile_img', ''));
                         query("INSERT INTO control_center_google_profile_images VALUES(0, '$profile_img', $userID)");
+                    }
+                    foreach (self::AUTO_JOIN_PROJECT_IDS as $autoJoinProjectID) {
+                        addUserToProject($userID, $autoJoinProjectID);
                     }
                 }
                 $response->json(['token' => $token]);

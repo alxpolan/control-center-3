@@ -102,6 +102,7 @@
                   Google
                 </button>
 
+                <!--
                 <button @click="loginWM" class="social-button microsoft-button">
                   <svg height="18" aria-hidden="true" viewBox="0 0 25 25" fill="none" xmlns="http://www.w3.org/2000/svg"
                     class="social-icon">
@@ -112,6 +113,7 @@
                   </svg>
                   Microsoft
                 </button>
+                -->
               </div>
             </form>
             <div class="footer-section">
@@ -261,7 +263,7 @@ export default defineComponent({
         .then((res) => {
           if (res.data.token) {
             localStorage.setItem("token", res.data.token);
-            location.href = "/pending-verification";
+            location.href = "/";
           } else {
             this.errorMessage =
               "Sorry, an error occurred. Please try again later.";

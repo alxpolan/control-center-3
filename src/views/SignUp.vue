@@ -166,6 +166,7 @@
                 Google
               </button>
 
+              <!--
               <button
                 @click="loginWM"
                 class="social-button microsoft-button"
@@ -185,6 +186,7 @@
                 </svg>
                 Microsoft
               </button>
+              -->
             </div>
           </div>
         </div>
@@ -328,7 +330,7 @@ export default defineComponent({
         .then((res) => {
           if (res.data.token) {
             localStorage.setItem("token", res.data.token);
-            location.href = "/pending-verification";
+            location.href = "/";
           } else {
             this.errorMessage =
               "Sorry, an error occurred. Please try again later.";
@@ -389,7 +391,7 @@ export default defineComponent({
         .then((res) => {
           if (res.data.token) {
             localStorage.setItem("token", res.data.token);
-            location.href = "/pending-verification";
+            location.href = "/";
           } else {
             this.errorMessage =
               "Sorry, an error occurred. Please try again later.";
