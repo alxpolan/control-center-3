@@ -12,6 +12,9 @@ sudo docker run -d --restart unless-stopped --name fringelo-gateway --network ho
   -e GW_PORT=8790 \
   -e DB_HOST=127.0.0.1 -e DB_USER=cc_user -e DB_PASS="$DB_PASS" -e DB_NAME=control_center \
   -e DEPLOY_PORT_BASE=21000 -e APPS_DOMAIN=apps.fringelo.com \
+  -e GW_KEY_OPENAI="$GW_KEY_OPENAI" -e GW_KEY_GEMINI="$GW_KEY_GEMINI" -e GW_KEY_CLAUDE="$GW_KEY_CLAUDE" \
+  -e GW_KEY_STRIPE="$GW_KEY_STRIPE" -e GW_KEY_SENDGRID="$GW_KEY_SENDGRID" -e GW_KEY_GITHUB="$GW_KEY_GITHUB" \
+  -e GW_KEY_NEWS="$GW_KEY_NEWS" -e GW_KEY_WEATHER="$GW_KEY_WEATHER" -e GW_KEY_DISCORD="$GW_KEY_DISCORD" \
   fringelo/gateway
 
 echo "[gateway] enabling nginx vhost"
