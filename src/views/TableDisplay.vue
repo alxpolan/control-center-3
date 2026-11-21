@@ -56,7 +56,7 @@
             </div>
           </div>
         </div>
-        <DataCard title="Data Overview" :subtitle="(data?.length || 0) + ' entries'" noPadding>
+        <DataCard title="Data Overview" :subtitle="entrySubtitle" noPadding>
           <template #actions>
             <div class="search-box">
               <ion-icon name="search-outline"></ion-icon>
@@ -66,7 +66,8 @@
           <div class="table-wrapper">
             <div class="modern-table">
               <div class="table-header">
-                <div v-for="(label, index) in labels" :key="label" class="header-cell" @click="sortBy(index)">
+                <div v-for="(label, index) in labels" :key="label" class="header-cell" :style="colStyle(index)"
+                  @click="sortBy(index)">
                   <span class="header-text">{{ label }}</span>
                   <div class="sort-indicator">
                     <ion-icon v-if="sortColumn === index && sortDirection === 'asc'" name="chevron-up-outline"
@@ -75,6 +76,7 @@
                       class="sort-active"></ion-icon>
                     <ion-icon v-else name="swap-vertical-outline" class="sort-default"></ion-icon>
                   </div>
+                  <div class="resize-handle" @pointerdown.stop="startResize($event, index)" @click.stop></div>
                 </div>
                 <div class="header-cell actions-header">Actions</div>
               </div>
@@ -88,11 +90,11 @@
                 </EmptyState>
                 <div v-for="(tr, rowIndex) in sortedData" :key="rowIndex" class="table-row"
                   :class="{ 'row-hover': true }">
-                  <div v-for="(td, colIndex) in tr" :key="colIndex" class="table-cell">
+                  <div v-for="(td, colIndex) in tr" :key="colIndex" class="table-cell" :style="colStyle(colIndex)">
                     <img v-if="isImageValue(td) && getThumbUrl(td)" :src="getThumbUrl(td)"
                       class="cell-image-preview" @click.stop="openImagePreview(getSignedImageUrl(td))"
                       @error="onCellImageError(td)" />
-                    <span v-else class="cell-content">{{ td }}</span>
+                    <span v-else class="cell-content">{{ formatCell(td) }}</span>
                   </div>
                   <div class="table-cell actions-cell">
                     <div class="action-buttons">
@@ -226,6 +228,10 @@ export default defineComponent({
       dropdownOpen: false,
       exportDropdownOpen: false,
       searchTerm: '',
+      searchDebounce: null,
+      total_rows: null,
+      colWidths: [],
+      columnTypes: {},
       editFormData: [],
       editFormValues: {},
       projectID: null,
@@ -235,21 +241,20 @@ export default defineComponent({
     };
   },
   computed: {
+    entrySubtitle() {
+      const total = this.total_rows !== null && this.total_rows !== undefined
+        ? this.total_rows
+        : (this.data?.length || 0);
+      return total + ' entries';
+    },
     sortedData() {
       if (!this.data || !Array.isArray(this.data)) {
         return [];
       }
 
-      let dataToSort = this.data;
-
-      if (this.searchTerm.trim()) {
-        const searchLower = this.searchTerm.toLowerCase();
-        dataToSort = this.data.filter(row =>
-          row.some(cell =>
-            String(cell).toLowerCase().includes(searchLower)
-          )
-        );
-      }
+      // Search filtering happens in the backend across the full table;
+      // only the loaded page is re-sorted here for display order.
+      const dataToSort = this.data;
 
       if (this.sortColumn === null) {
         return dataToSort;
@@ -314,6 +319,14 @@ export default defineComponent({
   created() {
     this.loadData();
   },
+  beforeUnmount() {
+    if (this.searchDebounce) {
+      clearTimeout(this.searchDebounce);
+    }
+    if (this._stopResize) {
+      this._stopResize();
+    }
+  },
   methods: {
     toggleFormView() {
       this.showForm = !this.showForm;
@@ -325,12 +338,91 @@ export default defineComponent({
       this.exportDropdownOpen = !this.exportDropdownOpen;
     },
     sortBy(columnIndex) {
+      // Ignore the click that ends a column resize drag.
+      if (this._suppressSortUntil && Date.now() < this._suppressSortUntil) {
+        return;
+      }
       if (this.sortColumn === columnIndex) {
         this.sortDirection = this.sortDirection === 'asc' ? 'desc' : 'asc';
       } else {
         this.sortColumn = columnIndex;
         this.sortDirection = 'asc';
       }
+      // Reload from the backend so sorting applies to the FULL table,
+      // not just the rows loaded so far (resets pagination).
+      this.loadData();
+    },
+    colStyle(index) {
+      const w = this.colWidths[index];
+      if (!w) {
+        return {};
+      }
+      return { width: w + 'px', minWidth: w + 'px', maxWidth: w + 'px', flex: 'none' };
+    },
+    startResize(e, colIndex) {
+      e.preventDefault();
+      const headerEl = e.target.closest('.header-cell');
+      const startX = e.clientX;
+      const startWidth = headerEl ? headerEl.getBoundingClientRect().width : 120;
+      let moved = false;
+      document.body.style.userSelect = 'none';
+      document.body.style.cursor = 'col-resize';
+      const onMove = (ev) => {
+        moved = true;
+        this.colWidths[colIndex] = Math.max(60, Math.round(startWidth + ev.clientX - startX));
+      };
+      const onUp = () => {
+        document.removeEventListener('pointermove', onMove);
+        document.removeEventListener('pointerup', onUp);
+        document.removeEventListener('pointercancel', onUp);
+        document.body.style.userSelect = '';
+        document.body.style.cursor = '';
+        this._stopResize = null;
+        if (moved) {
+          this._suppressSortUntil = Date.now() + 250;
+        }
+      };
+      this._stopResize = onUp;
+      document.addEventListener('pointermove', onMove);
+      document.addEventListener('pointerup', onUp);
+      document.addEventListener('pointercancel', onUp);
+    },
+    getSortParams() {
+      if (this.sortColumn === null || !this.labels || !this.labels[this.sortColumn]) {
+        return {};
+      }
+      return {
+        sort_column: this.labels[this.sortColumn],
+        sort_direction: this.sortDirection,
+      };
+    },
+    getSearchParams() {
+      const term = (this.searchTerm || '').trim();
+      return term ? { search: term } : {};
+    },
+    formatCell(value) {
+      if (typeof value !== 'string') return value;
+      const m = value.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);
+      if (!m) return value;
+      const d = new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6] || '00'}Z`);
+      if (isNaN(d.getTime())) return value;
+      return d.toLocaleString();
+    },
+    inputTypeForColumn(label) {
+      const t = String((this.columnTypes || {})[label] || '').toLowerCase();
+      if (/^(tinyint|smallint|mediumint|int|bigint|decimal|numeric|float|double)/.test(t)) return 'number';
+      if (/^date$/.test(t)) return 'date';
+      if (/^(text|mediumtext|longtext)/.test(t)) return 'textarea';
+      return 'text';
+    },
+    handleSearch() {
+      // Debounced server-side search across the full table (resets pagination).
+      if (this.searchDebounce) {
+        clearTimeout(this.searchDebounce);
+      }
+      this.searchDebounce = setTimeout(() => {
+        this.loadData();
+      }, 400);
     },
     handleSubmit(data) {
       this.$axios
@@ -382,7 +474,7 @@ export default defineComponent({
         this.editFormData = this.labels.map((label) => ({
           name: label.toLowerCase().replace(/\s+/g, '_'),
           label: label,
-          type: 'text'
+          type: this.inputTypeForColumn(label)
         }));
 
         const currentRow = this.data.find(row => row[0] == this.edit_id);
@@ -441,7 +533,9 @@ export default defineComponent({
         const response = await this.$axios.get(url, {
           params: {
             table_name: this.$route.params.table,
-            project: this.$route.params.project
+            project: this.$route.params.project,
+            ...this.getSortParams(),
+            ...this.getSearchParams()
           },
           responseType: 'blob'
         });
@@ -511,12 +605,18 @@ export default defineComponent({
       this.$axios
         .post(
           `mysql.php`,
-          this.$qs.stringify({ getTableByName: table_name, limit: 30 })
+          this.$qs.stringify({ getTableByName: table_name, limit: 30, ...this.getSortParams(), ...this.getSearchParams() })
         )
         .then((res) => {
-          this.labels = res.data.labels;
+          const newLabels = res.data.labels || [];
+          if (JSON.stringify(newLabels) !== JSON.stringify(this.labels)) {
+            this.colWidths = [];
+          }
+          this.labels = newLabels;
+          this.columnTypes = res.data.column_types || {};
           this.data = res.data.data;
           this.load_more_btn = res.data.load_more_btn;
+          this.total_rows = res.data.total_rows ?? (res.data.data ? res.data.data.length : 0);
           this.current_limit = 1;
           this.loadImagePreviews();
         });
@@ -538,13 +638,14 @@ export default defineComponent({
         });
     },
     loadMore() {
-      const table_name = `${this.$route.params.project.replaceAll("-", "_")}_${this.$route.params.table}`;
-      this.$axios.post("mysql.php", this.$qs.stringify({ load_more: "load_more", current_limit: this.current_limit, table: table_name })).then((res) => {
+      const table_name = `${this.$route.params.project.replaceAll("-", "_")}_${this.$route.params.table.replaceAll("-", "_")}`;
+      this.$axios.post("mysql.php", this.$qs.stringify({ load_more: "load_more", current_limit: this.current_limit, table: table_name, ...this.getSortParams(), ...this.getSearchParams() })).then((res) => {
         this.current_limit = this.current_limit + 1;
 
-        res.data.data.forEach(element => {
+        (res.data.data || []).forEach(element => {
           this.data.push(element);
         });
+        this.load_more_btn = res.data.load_more_btn;
         this.loadImagePreviews();
       });
     },
@@ -800,10 +901,34 @@ export default defineComponent({
   letter-spacing: 0.5px;
   color: var(--text-secondary);
   transition: all 0.2s ease;
+  position: relative;
 }
 
 .header-cell:hover {
   background: var(--border);
+}
+
+.resize-handle {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 2;
+}
+
+.resize-handle:hover::after,
+.resize-handle:active::after {
+  content: '';
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 3px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--primary-color);
 }
 
 .actions-header {
@@ -882,7 +1007,8 @@ export default defineComponent({
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 200px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .cell-image-preview {

@@ -34,7 +34,8 @@
 
             <div v-else class="modern-table">
               <div class="table-header">
-                <div v-for="(label, index) in labels" :key="label" class="header-cell" @click="sortBy(index)">
+                <div v-for="(label, index) in labels" :key="label" class="header-cell" :style="colStyle(index)"
+                  @click="sortBy(index)">
                   <span class="header-text">{{ label }}</span>
                   <div class="sort-indicator">
                     <ion-icon v-if="sortColumn === index && sortDirection === 'asc'" name="chevron-up-outline"
@@ -43,13 +44,14 @@
                       class="sort-active"></ion-icon>
                     <ion-icon v-else name="swap-vertical-outline" class="sort-default"></ion-icon>
                   </div>
+                  <div class="resize-handle" @pointerdown.stop="startResize($event, index)" @click.stop></div>
                 </div>
                 <div class="header-cell actions-header">Actions</div>
               </div>
 
               <div class="table-body">
                 <div v-for="(row, rowIndex) in sortedData" :key="rowIndex" class="table-row">
-                  <div v-for="(cell, colIndex) in row" :key="colIndex" class="table-cell"
+                  <div v-for="(cell, colIndex) in row" :key="colIndex" class="table-cell" :style="colStyle(colIndex)"
                     @click="editCell(rowIndex, colIndex)">
                     <div v-if="editingCell?.row === rowIndex && editingCell?.col === colIndex" class="cell-edit">
                       <input v-model="editValue" @blur="saveEdit" @keyup.enter="saveEdit" @keyup.escape="cancelEdit"
@@ -57,8 +59,8 @@
                     </div>
                     <div v-else class="cell-content">
                       <span v-if="searchTerm && String(cell).toLowerCase().includes(searchTerm.toLowerCase())"
-                        v-html="highlightMatch(cell, searchTerm)"></span>
-                      <span v-else>{{ cell }}</span>
+                        v-html="highlightMatch(formatCell(cell), searchTerm)"></span>
+                      <span v-else>{{ formatCell(cell) }}</span>
                     </div>
                   </div>
                   <div class="table-cell actions-cell">
@@ -93,8 +95,33 @@
         </DataCard>
       </div>
 
-      <div v-if="successMessage" class="success-toast">
-        <ion-icon name="checkmark-circle-outline"></ion-icon>
+      <AppModal v-model="addModalOpen" title="Add Row">
+        <div v-if="addFormFields.length > 0" class="add-form">
+          <div v-for="field in addFormFields" :key="field.name" class="form-group">
+            <label class="form-label">{{ field.name }}</label>
+            <input v-if="field.kind === 'number'" v-model="addFormValues[field.name]" type="number"
+              :placeholder="field.placeholder" class="form-input" />
+            <input v-else-if="field.kind === 'date'" v-model="addFormValues[field.name]" type="date"
+              class="form-input" />
+            <textarea v-else-if="field.kind === 'textarea'" v-model="addFormValues[field.name]"
+              :placeholder="field.placeholder" class="form-textarea" rows="3"></textarea>
+            <input v-else v-model="addFormValues[field.name]" type="text" :placeholder="field.placeholder"
+              class="form-input" />
+          </div>
+        </div>
+        <LoadingState v-else message="Loading columns..." />
+        <template #footer>
+          <ActionButton variant="secondary" @click="addModalOpen = false">
+            Cancel
+          </ActionButton>
+          <ActionButton variant="primary" @click="saveNewRow()">
+            Add Row
+          </ActionButton>
+        </template>
+      </AppModal>
+
+      <div v-if="successMessage" class="success-toast" :class="{ 'error-toast': messageIsError }">
+        <ion-icon :name="messageIsError ? 'alert-circle-outline' : 'checkmark-circle-outline'"></ion-icon>
         {{ successMessage }}
       </div>
     </ion-content>
@@ -102,11 +129,12 @@
 </template>
 
 <script>
-import { defineComponent, ref, getCurrentInstance, computed } from "vue";
+import { defineComponent, ref, getCurrentInstance, computed, onUnmounted } from "vue";
 import SiteTitle from "@/components/SiteTitle.vue";
 import StatCard from "@/components/StatCard.vue";
 import PageHeader from "@/components/PageHeader.vue";
 import ActionButton from "@/components/ActionButton.vue";
+import AppModal from "@/components/AppModal.vue";
 import DataCard from "@/components/DataCard.vue";
 import SearchBox from "@/components/SearchBox.vue";
 import LoadingState from "@/components/LoadingState.vue";
@@ -120,6 +148,7 @@ export default defineComponent({
     StatCard,
     PageHeader,
     ActionButton,
+    AppModal,
     DataCard,
     SearchBox,
     LoadingState,
@@ -135,6 +164,14 @@ export default defineComponent({
     const editingCell = ref(null);
     const editValue = ref('');
     const successMessage = ref('');
+    const messageIsError = ref(false);
+    const primaryKey = ref('id');
+    const columnTypes = ref({});
+    const addModalOpen = ref(false);
+    const addFormValues = ref({});
+    const colWidths = ref([]);
+    let suppressSortUntil = 0;
+    let stopResize = null;
 
     const route = useRoute();
     const { appContext } = getCurrentInstance();
@@ -153,8 +190,14 @@ export default defineComponent({
             }
           }
         );
-        labels.value = response.data.labels;
+        const newLabels = response.data.labels || [];
+        if (JSON.stringify(newLabels) !== JSON.stringify(labels.value)) {
+          colWidths.value = [];
+        }
+        labels.value = newLabels;
         data.value = response.data.data;
+        primaryKey.value = response.data.primary_key || 'id';
+        columnTypes.value = response.data.column_types || {};
       } catch (error) {
         console.error('Error loading table data:', error);
       } finally {
@@ -205,15 +248,17 @@ export default defineComponent({
 
     const updateField = async (rowIndex, fieldName, newValue) => {
       try {
-        data.value[rowIndex][fieldName] = newValue;
-        await axios.post(
+        // Resolve the row from the visible (sorted/filtered) data and
+        // address it by primary key, so sorting or searching can't
+        // shift the update onto the wrong row.
+        const response = await axios.post(
           "mysql.php",
           qs.stringify({
             updateField: true,
             tableName: route.params.name,
             fieldName,
             newValue,
-            rowIndex,
+            keyValue: rowKeyValue(rowIndex),
           }),
           {
             headers: {
@@ -222,14 +267,24 @@ export default defineComponent({
           }
         );
 
-        showSuccessMessage('Field updated successfully');
+        if (response.data && response.data.error) {
+          showMessage(response.data.error, true);
+          return;
+        }
+
+        showMessage('Field updated successfully', false);
         await loadData(); // Reload data after update
       } catch (error) {
         console.error('Error updating field:', error);
+        showMessage('Error updating field', true);
       }
     };
 
     const sortBy = (columnIndex) => {
+      // Ignore the click that ends a column resize drag.
+      if (Date.now() < suppressSortUntil) {
+        return;
+      }
       if (sortColumn.value === columnIndex) {
         sortDirection.value = sortDirection.value === 'asc' ? 'desc' : 'asc';
       } else {
@@ -238,9 +293,52 @@ export default defineComponent({
       }
     };
 
+    const colStyle = (index) => {
+      const w = colWidths.value[index];
+      if (!w) {
+        return {};
+      }
+      return { width: w + 'px', minWidth: w + 'px', maxWidth: w + 'px', flex: 'none' };
+    };
+
+    const startResize = (e, colIndex) => {
+      e.preventDefault();
+      const headerEl = e.target.closest('.header-cell');
+      const startX = e.clientX;
+      const startWidth = headerEl ? headerEl.getBoundingClientRect().width : 120;
+      let moved = false;
+      document.body.style.userSelect = 'none';
+      document.body.style.cursor = 'col-resize';
+      const onMove = (ev) => {
+        moved = true;
+        colWidths.value[colIndex] = Math.max(60, Math.round(startWidth + ev.clientX - startX));
+      };
+      const onUp = () => {
+        document.removeEventListener('pointermove', onMove);
+        document.removeEventListener('pointerup', onUp);
+        document.removeEventListener('pointercancel', onUp);
+        document.body.style.userSelect = '';
+        document.body.style.cursor = '';
+        stopResize = null;
+        if (moved) {
+          suppressSortUntil = Date.now() + 250;
+        }
+      };
+      stopResize = onUp;
+      document.addEventListener('pointermove', onMove);
+      document.addEventListener('pointerup', onUp);
+      document.addEventListener('pointercancel', onUp);
+    };
+
+    onUnmounted(() => {
+      if (stopResize) {
+        stopResize();
+      }
+    });
+
     const editCell = (rowIndex, colIndex) => {
       editingCell.value = { row: rowIndex, col: colIndex };
-      editValue.value = data.value[rowIndex][colIndex];
+      editValue.value = sortedData.value[rowIndex][colIndex];
     };
 
     const saveEdit = async () => {
@@ -263,21 +361,102 @@ export default defineComponent({
       console.log('Edit row:', rowIndex);
     };
 
+    const rowKeyValue = (rowIndex) => {
+      const row = sortedData.value[rowIndex];
+      let pkIndex = labels.value.indexOf(primaryKey.value);
+      if (pkIndex < 0) pkIndex = 0;
+      return row ? row[pkIndex] : undefined;
+    };
+
     const deleteRow = async (rowIndex) => {
       if (!confirm('Are you sure you want to delete this row?')) return;
 
       try {
-        // Implement row deletion
-        console.log('Delete row:', rowIndex);
-        showSuccessMessage('Row deleted successfully');
+        const response = await axios.post(
+          "mysql.php",
+          qs.stringify({
+            deleteRow: true,
+            tableName: route.params.name,
+            keyValue: rowKeyValue(rowIndex),
+          }),
+          {
+            headers: {
+              "Authorization": localStorage.getItem("token")
+            }
+          }
+        );
+
+        if (response.data && response.data.error) {
+          showMessage(response.data.error, true);
+          return;
+        }
+
+        showMessage('Row deleted successfully', false);
+        await loadData();
       } catch (error) {
         console.error('Error deleting row:', error);
+        showMessage('Error deleting row', true);
       }
     };
 
+    const inputKind = (label) => {
+      const t = String(columnTypes.value[label] || '').toLowerCase();
+      if (/^(tinyint|smallint|mediumint|int|bigint|decimal|numeric|float|double)/.test(t)) return 'number';
+      if (/^date$/.test(t)) return 'date';
+      if (/^(text|mediumtext|longtext)/.test(t)) return 'textarea';
+      return 'text';
+    };
+
+    const datetimePlaceholder = (label) => {
+      const t = String(columnTypes.value[label] || '').toLowerCase();
+      if (/^(datetime|timestamp)/.test(t)) return 'YYYY-MM-DD HH:MM:SS';
+      return label;
+    };
+
+    const addFormFields = computed(() => {
+      return labels.value
+        .filter((label) => label !== primaryKey.value)
+        .map((label) => ({ name: label, kind: inputKind(label), placeholder: datetimePlaceholder(label) }));
+    });
+
     const addNewRow = () => {
-      // Implement add new row functionality
-      console.log('Add new row');
+      const values = {};
+      addFormFields.value.forEach((field) => {
+        values[field.name] = '';
+      });
+      addFormValues.value = values;
+      addModalOpen.value = true;
+    };
+
+    const saveNewRow = async () => {
+      try {
+        const response = await axios.post(
+          "mysql.php",
+          qs.stringify({
+            insertRow: true,
+            tableName: route.params.name,
+            row: JSON.stringify(addFormValues.value),
+          }),
+          {
+            headers: {
+              "Authorization": localStorage.getItem("token")
+            }
+          }
+        );
+
+        if (response.data && response.data.error) {
+          showMessage(response.data.error, true);
+          return;
+        }
+
+        showMessage('Row added successfully', false);
+        addModalOpen.value = false;
+        addFormValues.value = {};
+        await loadData();
+      } catch (error) {
+        console.error('Error adding row:', error);
+        showMessage('Error adding row', true);
+      }
     };
 
     const refreshData = () => {
@@ -289,13 +468,23 @@ export default defineComponent({
       console.log('Export data');
     };
 
+    const formatCell = (value) => {
+      if (typeof value !== 'string') return value;
+      const m = value.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);
+      if (!m) return value;
+      const d = new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6] || '00'}Z`);
+      if (isNaN(d.getTime())) return value;
+      return d.toLocaleString();
+    };
+
     const highlightMatch = (text, search) => {
       if (!search) return text;
       const regex = new RegExp(`(${search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
       return String(text).replace(regex, '<mark class="highlight">$1</mark>');
     };
 
-    const showSuccessMessage = (message) => {
+    const showMessage = (message, isError) => {
+      messageIsError.value = !!isError;
       successMessage.value = message;
       setTimeout(() => {
         successMessage.value = '';
@@ -312,10 +501,17 @@ export default defineComponent({
       editingCell,
       editValue,
       successMessage,
+      messageIsError,
       filteredData,
       sortedData,
       updateField,
       sortBy,
+      colStyle,
+      startResize,
+      addModalOpen,
+      addFormFields,
+      addFormValues,
+      saveNewRow,
       editCell,
       saveEdit,
       cancelEdit,
@@ -324,6 +520,7 @@ export default defineComponent({
       addNewRow,
       refreshData,
       exportData,
+      formatCell,
       highlightMatch,
     };
   },
@@ -375,10 +572,34 @@ export default defineComponent({
   letter-spacing: 0.5px;
   color: var(--text-secondary);
   transition: all 0.2s ease;
+  position: relative;
 }
 
 .header-cell:hover {
   background: var(--border);
+}
+
+.resize-handle {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 2;
+}
+
+.resize-handle:hover::after,
+.resize-handle:active::after {
+  content: '';
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 3px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--primary-color);
 }
 
 .actions-header {
@@ -469,7 +690,8 @@ export default defineComponent({
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 200px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .cell-edit {
@@ -596,6 +818,51 @@ export default defineComponent({
   backdrop-filter: blur(8px);
   box-shadow: var(--shadow-lg);
   animation: slideInRight 0.3s ease;
+}
+
+.error-toast {
+  background: rgba(220, 38, 38, 0.95);
+}
+
+/* Add Row Form */
+.add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.form-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.form-input,
+.form-textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 14px;
+  background: var(--background);
+  color: var(--text-primary);
+  outline: none;
+  transition: border-color 0.2s ease;
+}
+
+.form-input:focus,
+.form-textarea:focus {
+  border-color: var(--primary-color);
+}
+
+.form-textarea {
+  resize: vertical;
 }
 
 @keyframes slideInRight {

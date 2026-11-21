@@ -18,6 +18,39 @@ class TablesController
         return self::sanitizeName($project) . '_' . self::sanitizeName($tableName);
     }
 
+    private static function exportSelect(string $tableName, Request $request): string
+    {
+        $columns = [];
+        $fields = query("SHOW COLUMNS FROM `$tableName`");
+        if ($fields) {
+            while ($field = mysqli_fetch_assoc($fields)) {
+                $columns[] = $field['Field'];
+            }
+        }
+
+        $searchSql = '';
+        $search = trim((string) $request->input('search', ''));
+        if ($search !== '') {
+            $term = escape_string(str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search));
+            $likes = [];
+            foreach ($columns as $col) {
+                $likes[] = "`" . escape_string($col) . "` LIKE '%$term%'";
+            }
+            if ($likes) {
+                $searchSql = ' WHERE (' . implode(' OR ', $likes) . ')';
+            }
+        }
+
+        $orderSql = '';
+        $sortColumn = (string) $request->input('sort_column', '');
+        if ($sortColumn !== '' && in_array($sortColumn, $columns, true)) {
+            $dir = strtolower((string) $request->input('sort_direction', 'asc')) === 'desc' ? 'DESC' : 'ASC';
+            $orderSql = ' ORDER BY `' . escape_string($sortColumn) . "` $dir";
+        }
+
+        return "SELECT * FROM `$tableName`$searchSql$orderSql";
+    }
+
     private static function mapFieldType(string $type): string
     {
         switch ($type) {
@@ -760,7 +793,7 @@ class TablesController
             return;
         }
 
-        $data = query("SELECT * FROM `$tableName`");
+        $data = query(self::exportSelect($tableName, $request));
 
         if (!$data) {
             $response->error('Error fetching data', 500);
@@ -815,7 +848,7 @@ class TablesController
             return;
         }
 
-        $data = query("SELECT * FROM `$tableName`");
+        $data = query(self::exportSelect($tableName, $request));
 
         if (!$data) {
             $response->error('Error fetching data', 500);
