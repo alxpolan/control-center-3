@@ -38,10 +38,27 @@ class RuntimeLogsController
             return;
         }
 
+        $logs = (string) file_get_contents($logFile);
+
+        // Optional tail: lines=N returns only the last N lines (default: all).
+        $lines = (int) $request->input('lines', 0);
+        $truncated = false;
+        if ($lines > 0) {
+            if ($lines > 5000) {
+                $lines = 5000;
+            }
+            $all = $logs === '' ? [] : explode("\n", rtrim($logs, "\n"));
+            $truncated = count($all) > $lines;
+            if ($truncated) {
+                $logs = implode("\n", array_slice($all, -$lines)) . "\n";
+            }
+        }
+
         $response->json([
             'success' => true,
-            'logs' => file_get_contents($logFile),
+            'logs' => $logs,
             'running' => true,
+            'truncated' => $truncated,
             'updatedAt' => filemtime($logFile),
         ]);
     }

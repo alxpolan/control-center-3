@@ -64,7 +64,9 @@ Recommended workflow to build a backend (e.g. "program me a calorie counter back
 
 Notes:
 - git commit/push versions code but does NOT deploy; always call codespace_deploy to go live.
-- A codespace must exist before writing files; if a file tool reports the codespace does not exist, call codespace_create first (do not retry the write with a guessed slug).`;
+- A codespace must exist before writing files; if a file tool reports the codespace does not exist, call codespace_create first (do not retry the write with a guessed slug).
+- Env vars (e.g. OPENAI_MODEL) need no code change: codespace_env_list/set/delete manage them, and the next codespace_deploy applies them.
+- Logs: codespace_runtime_logs = live app stdout/stderr; codespace_build_logs (same as the deployment inspectorUrl) = build output only.`;
 
 function routeTool(name, args, context) {
   if (name.startsWith('project_')) return handleProjectTool(name, args, context);

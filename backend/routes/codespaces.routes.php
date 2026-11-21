@@ -6,6 +6,7 @@ require_once __DIR__ . '/../controllers/CodespaceFilesController.php';
 require_once __DIR__ . '/../controllers/CodespaceGitController.php';
 require_once __DIR__ . '/../controllers/CodespaceEditorController.php';
 require_once __DIR__ . '/../controllers/CodespaceDeployController.php';
+require_once __DIR__ . '/../controllers/CodespaceEnvController.php';
 
 $router->group('/v2/codespaces', function ($router) {
 
@@ -26,6 +27,11 @@ $router->group('/v2/codespaces', function ($router) {
 
     $router->get('/deployments', [CodespaceDeployController::class, 'list']);
     $router->post('/deploy', [CodespaceDeployController::class, 'trigger']);
+    $router->get('/build-logs', [CodespaceDeployController::class, 'buildLogs']);
+
+    $router->get('/env', [CodespaceEnvController::class, 'list']);
+    $router->post('/env', [CodespaceEnvController::class, 'set']);
+    $router->delete('/env', [CodespaceEnvController::class, 'delete']);
 
     $router->post('/editor', [CodespaceEditorController::class, 'handle']);
 

@@ -209,7 +209,7 @@ export const codespaceTools = [
   },
   {
     name: 'codespace_deploy',
-    description: 'Build and deploy the LAST COMMITTED code of a codespace — this deploys the last git commit, NOT the current working-directory files. Uncommitted changes (files written with codespace_create_file/codespace_update_file but not yet committed) are IGNORED by the build. Commit and push first with codespace_git_commit + codespace_git_push, or pass autoCommit:true to have this tool commit+push all pending changes before building. If there are uncommitted changes and autoCommit is not set, the deploy is refused with an error. Returns the live app URL (https://cs-<id>.apps.fringelo.com) and a deployment id. Poll codespace_list_deployments for build status.',
+    description: 'Build and deploy the LAST COMMITTED code of a codespace — this deploys the last git commit, NOT the current working-directory files. Uncommitted changes (files written with codespace_create_file/codespace_update_file but not yet committed) are IGNORED by the build. Commit and push first with codespace_git_commit + codespace_git_push, or pass autoCommit:true to have this tool commit+push all pending changes before building. If there are uncommitted changes and autoCommit is not set, the deploy is refused with an error. Returns the live app URL (https://cs-<id>.apps.fringelo.com) and a deployment id. Poll codespace_list_deployments for build status. The returned inspectorUrl shows BUILD logs only; use codespace_build_logs for build output and codespace_runtime_logs for live app output. Env vars set with codespace_env_set are applied by this deploy.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -222,7 +222,7 @@ export const codespaceTools = [
   },
   {
     name: 'codespace_list_deployments',
-    description: 'List deployments of a codespace with their status (QUEUED/BUILDING/READY/ERROR) and URLs.',
+    description: 'List deployments of a codespace with their status (QUEUED/BUILDING/READY/ERROR) and URLs. For a failed build read the output with codespace_build_logs; for live app output use codespace_runtime_logs.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -283,6 +283,74 @@ export const codespaceTools = [
       properties: {
         project: projectProp,
         codespace: codespaceProp
+      },
+      required: ['project', 'codespace']
+    }
+  },
+  {
+    name: 'codespace_env_list',
+    description: 'List environment variables stored for a codespace (key, target, masked value). Pass reveal:true to show full values — e.g. to check which model OPENAI_MODEL is currently set to. Changing config needs NO code change: set with codespace_env_set and redeploy.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: projectProp,
+        codespace: codespaceProp,
+        reveal: { type: 'boolean', description: 'Show full secret values instead of masked previews', default: false }
+      },
+      required: ['project', 'codespace']
+    }
+  },
+  {
+    name: 'codespace_env_set',
+    description: 'Set (create or overwrite) an environment variable for a codespace, e.g. OPENAI_MODEL — no code change, commit, or file edit needed. Stored encrypted. Takes effect on the NEXT codespace_deploy, so call codespace_deploy afterwards to apply it. Key rules: letters/digits/underscore, must not start with a digit; value max 8192 chars, no line breaks.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: projectProp,
+        codespace: codespaceProp,
+        key: { type: 'string', description: 'Variable name, e.g. OPENAI_MODEL' },
+        value: { type: 'string', description: 'Variable value (max 8192 chars, no line breaks)' },
+        target: { type: 'string', description: 'When the var is injected: build only, runtime only, or both', enum: ['build', 'runtime', 'both'], default: 'both' }
+      },
+      required: ['project', 'codespace', 'key', 'value']
+    }
+  },
+  {
+    name: 'codespace_env_delete',
+    description: 'Delete an environment variable from a codespace. Takes effect on the NEXT codespace_deploy — redeploy afterwards to apply.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: projectProp,
+        codespace: codespaceProp,
+        key: { type: 'string', description: 'Variable name to delete' }
+      },
+      required: ['project', 'codespace', 'key']
+    }
+  },
+  {
+    name: 'codespace_runtime_logs',
+    description: 'Read the RUNTIME logs (live stdout/stderr output) of a deployed codespace app — use this to debug crashes, errors, or behavior of the RUNNING app. This is NOT build output: for builds that fail or never become READY use codespace_build_logs instead (same content as the deployment inspectorUrl, which also shows build logs only). Returns the last N lines plus whether the app is currently running.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: projectProp,
+        codespace: codespaceProp,
+        lines: { type: 'number', description: 'Return only the last N lines (default 200, max 5000)', default: 200 }
+      },
+      required: ['project', 'codespace']
+    }
+  },
+  {
+    name: 'codespace_build_logs',
+    description: 'Read the BUILD log of a codespace deployment — use this when a deploy ends in ERROR or never becomes READY. Same content as the deployment inspectorUrl (which shows build logs only, never runtime output). Without a deployment id returns the latest deployment. For live app output after READY use codespace_runtime_logs instead.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: projectProp,
+        codespace: codespaceProp,
+        deployment: { type: 'string', description: 'Deployment uid from codespace_list_deployments (default: latest deployment)' },
+        lines: { type: 'number', description: 'Return only the last N lines (default 500, max 5000)', default: 500 }
       },
       required: ['project', 'codespace']
     }
@@ -362,6 +430,16 @@ export async function handleCodespaceTool(toolName, args, context) {
       return await activateApi(args, context);
     case 'codespace_sync_api_keys':
       return await syncApiKeys(args, context);
+    case 'codespace_env_list':
+      return await envList(args, context);
+    case 'codespace_env_set':
+      return await envSet(args, context);
+    case 'codespace_env_delete':
+      return await envDelete(args, context);
+    case 'codespace_runtime_logs':
+      return await runtimeLogs(args, context);
+    case 'codespace_build_logs':
+      return await buildLogs(args, context);
     default:
       return formatError(`Unknown codespace tool: ${toolName}`);
   }
@@ -732,6 +810,126 @@ async function syncApiKeys(args, context) {
     }
 
     return backendResult(data);
+  } catch (error) {
+    return formatError(error.message);
+  }
+}
+
+function rejectIfFailed(data) {
+  if (!data || typeof data !== 'object') {
+    return formatError(typeof data === 'string' ? `Unexpected backend response: ${data.slice(0, 300)}` : 'Unexpected backend response');
+  }
+  if (data.success === false) {
+    return formatError(data.error || data.message || 'Backend rejected the request');
+  }
+  return null;
+}
+
+function envApi(args, extra = '') {
+  return `v2/codespaces/env?project=${enc(args.project)}&codespace=${enc(args.codespace)}${extra}`;
+}
+
+async function envList(args, context) {
+  try {
+    const data = await cmsRequest(envApi(args, args.reveal ? '&reveal=1' : ''), { method: 'GET' }, context);
+    const failed = rejectIfFailed(data);
+    if (failed) return failed;
+    return formatResponse({ success: true, revealed: !!data.revealed, vars: data.vars || [] });
+  } catch (error) {
+    return formatError(error.message);
+  }
+}
+
+async function envSet(args, context) {
+  try {
+    const data = await cmsRequest(envApi(args), {
+      method: 'POST',
+      contentType: 'application/json',
+      body: {
+        project: args.project,
+        codespace: args.codespace,
+        key: args.key,
+        value: args.value,
+        target: args.target || 'both'
+      }
+    }, context);
+    const failed = rejectIfFailed(data);
+    if (failed) return failed;
+    return formatResponse({
+      success: true,
+      key: data.key,
+      target: data.target,
+      note: 'Stored. Takes effect on the next codespace_deploy — call codespace_deploy to apply it.'
+    });
+  } catch (error) {
+    return formatError(error.message);
+  }
+}
+
+async function envDelete(args, context) {
+  try {
+    const data = await cmsRequest(envApi(args), {
+      method: 'DELETE',
+      contentType: 'application/json',
+      body: {
+        project: args.project,
+        codespace: args.codespace,
+        key: args.key
+      }
+    }, context);
+    const failed = rejectIfFailed(data);
+    if (failed) return failed;
+    return formatResponse({
+      success: true,
+      key: data.key,
+      note: 'Deleted. Takes effect on the next codespace_deploy — redeploy to apply.'
+    });
+  } catch (error) {
+    return formatError(error.message);
+  }
+}
+
+async function runtimeLogs(args, context) {
+  try {
+    const lines = Math.min(Math.max(parseInt(args.lines, 10) || 200, 1), 5000);
+    const data = await cmsRequest(
+      `v2/runtime-logs?project=${enc(args.project)}&codespace=${enc(args.codespace)}&lines=${lines}`,
+      { method: 'GET' },
+      context
+    );
+    const failed = rejectIfFailed(data);
+    if (failed) return failed;
+    const logs = data.logs || '';
+    return formatResponse({
+      success: true,
+      running: !!data.running,
+      truncated: !!data.truncated,
+      updatedAt: data.updatedAt || null,
+      logs: logs === '' ? '(no runtime output yet — the app has not printed anything, or it has no successful deployment yet)' : logs
+    });
+  } catch (error) {
+    return formatError(error.message);
+  }
+}
+
+async function buildLogs(args, context) {
+  try {
+    const lines = Math.min(Math.max(parseInt(args.lines, 10) || 500, 1), 5000);
+    const dep = args.deployment ? `&deployment=${enc(args.deployment)}` : '';
+    const data = await cmsRequest(
+      `v2/codespaces/build-logs?project=${enc(args.project)}&codespace=${enc(args.codespace)}${dep}&lines=${lines}`,
+      { method: 'GET' },
+      context
+    );
+    const failed = rejectIfFailed(data);
+    if (failed) return failed;
+    const log = data.log || '';
+    return formatResponse({
+      success: true,
+      deployment: data.deployment || null,
+      truncated: !!data.truncated,
+      log: log === '' ? '(no build output recorded for this deployment yet)' : log
+    });
   } catch (error) {
     return formatError(error.message);
   }
