@@ -13,6 +13,8 @@ server {
     include /etc/letsencrypt/options-ssl-nginx.conf;
     ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
 
+    client_max_body_size 20M;
+
     location / {
         proxy_pass http://127.0.0.1:__PORT__;
         proxy_http_version 1.1;
