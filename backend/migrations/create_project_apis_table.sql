@@ -81,6 +81,7 @@ INSERT INTO `cms_apis` (`name`, `slug`, `description`, `icon`, `category`, `endp
 -- External API SDKs (no PHP backend required)
 ('OpenAI API', 'openai', 'AI text generation, chat completions, and embeddings', 'brain-outline', 'ai', '/sdk/openai', '/docs/apis/openai'),
 ('Gemini API', 'gemini', 'Google AI text and vision generation', 'sparkles-outline', 'ai', '/sdk/gemini', '/docs/apis/gemini'),
+('Claude API', 'claude', 'Anthropic Claude text, vision and tool use', 'bulb-outline', 'ai', '/sdk/claude', '/docs/apis/claude'),
 ('GitHub API', 'github', 'Repository management, commits, and code operations', 'logo-github', 'development', '/sdk/github', '/docs/apis/github'),
 ('Telegram Bot API', 'telegram', 'Send messages, manage bots, and webhooks', 'paper-plane-outline', 'communication', '/sdk/telegram', '/docs/apis/telegram'),
 ('Discord API', 'discord', 'Discord bot and webhook messaging', 'logo-discord', 'communication', '/sdk/discord', '/docs/apis/discord'),
