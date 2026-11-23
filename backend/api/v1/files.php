@@ -6,7 +6,7 @@ require_once __DIR__ . '/../../helpers/signed_url.php';
 
 class FilesAPI extends BaseAPI {
     private $uploadDir;
-    private $allowedTypes = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'pdf', 'doc', 'docx', 'txt', 'csv', 'zip'];
+    private $allowedTypes = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'pdf', 'doc', 'docx', 'txt', 'csv', 'zip', 'html'];
     private $maxFileSize = 10 * 1024 * 1024;
 
     public function __construct() {
@@ -18,30 +18,36 @@ class FilesAPI extends BaseAPI {
     public function handleRequest() {
         $method = $_SERVER['REQUEST_METHOD'];
         $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
-        $pathParts = explode('/', trim($path, '/'));
+        $parts = explode('/', trim($path, '/'));
+        // Everything after /api/v1/files — a file id itself can contain slashes
+        // (it's folder/name, e.g. "2026/11/x.pdf"), so this must stay joined,
+        // never reduced to a single path segment like $parts[3].
+        $rest = array_slice($parts, 3);
 
         $this->logApiCall('files', $method);
 
         switch ($method) {
             case 'GET':
-                if (isset($pathParts[3]) && $pathParts[3] === 'zip') {
+                if ($rest === ['zip']) {
                     $this->zipFolder();
-                } elseif (isset($pathParts[4]) && $pathParts[4] === 'download-url') {
-                    $this->getDownloadUrl($pathParts[3]);
+                } elseif (count($rest) >= 2 && end($rest) === 'download-url') {
+                    $this->getDownloadUrl(implode('/', array_slice($rest, 0, -1)));
                 } else {
                     $this->listFiles();
                 }
                 break;
             case 'POST':
-                if (isset($pathParts[3]) && $pathParts[3] === 'upload') {
+                if ($rest === ['upload']) {
                     $this->uploadFile();
+                } elseif ($rest === ['zip']) {
+                    $this->zipFiles();
                 } else {
                     $this->sendError('Not found', 404);
                 }
                 break;
             case 'DELETE':
-                if (isset($pathParts[3])) {
-                    $this->deleteFile($pathParts[3]);
+                if (!empty($rest)) {
+                    $this->deleteFile(implode('/', $rest));
                 } else {
                     $this->sendError('File id required', 400);
                 }
@@ -182,6 +188,10 @@ class FilesAPI extends BaseAPI {
         }
     }
 
+    // Zips everything physically in a folder. Simple, but has no idea which
+    // files are still "active" in the caller's own data model — a caller that
+    // deletes records (and should, but may not, delete the matching file) will
+    // see orphaned files in here too. zipFiles() is the precise alternative.
     private function zipFolder() {
         $folder = $this->sanitizeFolder($_GET['folder'] ?? '');
         if ($folder === '') {
@@ -193,12 +203,45 @@ class FilesAPI extends BaseAPI {
             $this->sendError('Folder not found', 404);
         }
 
+        $items = [];
+        foreach (scandir($sourceDir) as $item) {
+            if ($item === '.' || $item === '..' || $item === '.files_meta.json') continue;
+            if (is_file($sourceDir . $item)) {
+                $items[$item] = $sourceDir . $item;
+            }
+        }
+
+        $this->buildAndSendZip($items, str_replace('/', '_', $folder) . '.zip');
+    }
+
+    // Zips an explicit list of file ids (as returned by upload()/list()) — lets a
+    // caller that tracks its own "active" set (e.g. rows in a database table)
+    // zip exactly those, instead of whatever a folder happens to contain.
+    private function zipFiles() {
+        $data = json_decode(file_get_contents('php://input'), true);
+        $fileIds = is_array($data['files'] ?? null) ? $data['files'] : [];
+        if (empty($fileIds)) {
+            $this->sendError('files (a non-empty array of file ids) is required', 400);
+        }
+
+        $items = [];
+        foreach ($fileIds as $fileId) {
+            $fileId = (string) $fileId;
+            $fullPath = $this->uploadDir . $fileId;
+            if ($this->findFileById($fileId) && is_file($fullPath)) {
+                $items[basename($fileId)] = $fullPath;
+            }
+        }
+
+        $zipName = substr(md5(implode(',', $fileIds)), 0, 16) . '.zip';
+        $this->buildAndSendZip($items, $zipName);
+    }
+
+    private function buildAndSendZip($items, $zipName) {
         $zipDir = $this->uploadDir . '.zips/';
         if (!is_dir($zipDir)) {
             mkdir($zipDir, 0755, true);
         }
-
-        $zipName = str_replace('/', '_', $folder) . '.zip';
         $zipPath = $zipDir . $zipName;
 
         $zip = new ZipArchive();
@@ -207,19 +250,15 @@ class FilesAPI extends BaseAPI {
         }
 
         $count = 0;
-        foreach (scandir($sourceDir) as $item) {
-            if ($item === '.' || $item === '..' || $item === '.files_meta.json') continue;
-            $fullPath = $sourceDir . $item;
-            if (is_file($fullPath)) {
-                $zip->addFile($fullPath, $item);
-                $count++;
-            }
+        foreach ($items as $archiveName => $fullPath) {
+            $zip->addFile($fullPath, $archiveName);
+            $count++;
         }
         $zip->close();
 
         if ($count === 0) {
             unlink($zipPath);
-            $this->sendError('Folder is empty', 400);
+            $this->sendError('No files to zip', 400);
         }
 
         $this->sendSuccess([

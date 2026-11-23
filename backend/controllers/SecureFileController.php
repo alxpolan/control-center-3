@@ -68,6 +68,7 @@ class SecureFileController
             'audio/wav',
             'application/zip',
             'application/x-zip-compressed',
+            'text/html',
         ];
 
         if (!in_array($mimeType, $allowedMimeTypes)) {

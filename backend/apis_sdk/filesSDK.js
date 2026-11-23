@@ -41,9 +41,26 @@ class FilesAPI {
     return data.data.downloadUrl;
   }
 
+  // Zips everything physically in a folder — simple, but includes any
+  // orphaned files your own app no longer considers "active" (e.g. after
+  // deleting a database row without also deleting its file). Prefer
+  // getZipUrlForFiles() if you track your own set of active file ids.
   async getZipUrl(folder) {
     const response = await fetch(`${this.baseUrl}/zip?folder=${encodeURIComponent(folder)}`, {
       headers: this.getHeaders()
+    });
+    const data = await this.handleResponse(response);
+    return data.data.url;
+  }
+
+  // Zips exactly the given file ids (e.g. the file_path values of rows you
+  // still have in your own table) — nothing else, regardless of what else
+  // physically sits in the same folder.
+  async getZipUrlForFiles(fileIds) {
+    const response = await fetch(`${this.baseUrl}/zip`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ files: fileIds })
     });
     const data = await this.handleResponse(response);
     return data.data.url;
@@ -57,7 +74,12 @@ class FilesAPI {
 
   async handleResponse(response) {
     if (!response.ok) {
-      throw new Error(`Files API Error: ${response.status} ${response.statusText}`);
+      let message = `${response.status} ${response.statusText}`;
+      try {
+        const data = await response.json();
+        if (data && data.message) message = data.message;
+      } catch (e) { /* non-JSON error body: keep the status line */ }
+      throw new Error(`Files API Error: ${message}`);
     }
     return response.json();
   }
