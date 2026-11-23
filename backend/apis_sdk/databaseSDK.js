@@ -1,3 +1,7 @@
+// A "relation" field (Tables) comes back from query()/get() as the raw related
+// row's id, never a resolved label — this API runs plain SQL and has no idea
+// the field is a relation. Resolve the label yourself (e.g. a follow-up
+// get() on the related table) if you need it for display.
 class DatabaseClient {
   constructor() {
     this.baseUrl = (process.env.FRINGELO_API_URL || 'https://gw.fringelo.com') + '/database';
