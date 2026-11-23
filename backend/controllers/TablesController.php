@@ -65,7 +65,7 @@ class TablesController
                 return 'LONGTEXT';
             case 'number':
             case 'operation':
-                return 'INT';
+                return 'DECIMAL(15,2)';
             case 'checkbox':
                 return 'BOOLEAN';
             case 'image':
