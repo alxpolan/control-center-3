@@ -40,12 +40,14 @@ export const contentTools = [
               name: { type: 'string' },
               type: {
                 type: 'string',
-                enum: ['text', 'email', 'number', 'textarea', 'select', 'checkbox', 'date', 'image'],
-                description: '"image" stores an uploaded file\'s path (any file type, not just images) and renders as a file/image upload field with preview'
+                enum: ['text', 'email', 'number', 'textarea', 'select', 'checkbox', 'date', 'image', 'relation'],
+                description: '"image" stores an uploaded file\'s path (any file type, not just images) and renders as a file/image upload field with preview. "relation" stores the real id of a row in another table (a many-to-one foreign key, enforced with ON DELETE SET NULL) — requires relatedTable and relatedDisplayField'
               },
               label: { type: 'string' },
               required: { type: 'boolean' },
-              options: { type: 'array', items: { type: 'string' } }
+              options: { type: 'array', items: { type: 'string' } },
+              relatedTable: { type: 'string', description: 'Required for type "relation": the name of the table this field links to' },
+              relatedDisplayField: { type: 'string', description: 'Required for type "relation": a column on the related table to resolve and show instead of the raw id' }
             }
           }
         },
@@ -254,7 +256,9 @@ async function createForm(args, context) {
         type: field.type,
         label: field.label || field.name,
         required: field.required || false,
-        options: field.options || []
+        options: field.options || [],
+        relatedTable: field.type === 'relation' ? field.relatedTable : undefined,
+        relatedDisplayField: field.type === 'relation' ? field.relatedDisplayField : undefined
       }))
     };
 

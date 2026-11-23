@@ -94,6 +94,7 @@
                     <img v-if="isImageValue(td) && getThumbUrl(td)" :src="getThumbUrl(td)"
                       class="cell-image-preview" @click.stop="openImagePreview(getSignedImageUrl(td))"
                       @error="onCellImageError(td)" />
+                    <span v-else-if="isRelationColumn(colIndex)" class="relation-chip">{{ relationLabelFor(tr, colIndex) }}</span>
                     <span v-else class="cell-content">{{ formatCell(td) }}</span>
                   </div>
                   <div class="table-cell actions-cell">
@@ -155,6 +156,22 @@
               class="modern-input" />
             <FloatingFileUpload v-else-if="field.type === 'image'" v-model="editFormValues[field.name]" :label="''"
               :project="$route.params.project" :projectID="projectID" />
+            <div v-else-if="field.type === 'relation'" class="relation-field">
+              <SearchBox v-model="relationSearchTerms[field.name]" placeholder="Search..."
+                @update:modelValue="onRelationSearch(field)" />
+              <div v-if="relationOptions[field.name] && relationOptions[field.name].length" class="relation-results">
+                <button type="button" v-for="opt in relationOptions[field.name]" :key="opt.id"
+                  class="relation-result-item" @click="selectRelationOption(field, opt)">
+                  {{ opt.label }}
+                </button>
+              </div>
+              <div v-if="editFormValues[field.name]" class="relation-current">
+                <span class="relation-chip">{{ relationSelectedLabels[field.name] || editFormValues[field.name] }}</span>
+                <button type="button" class="relation-clear-btn" @click="clearRelationField(field)">
+                  <ion-icon name="close-outline"></ion-icon>
+                </button>
+              </div>
+            </div>
             <input v-else v-model="editFormValues[field.name]" type="text"
               :placeholder="field.placeholder || field.label" class="modern-input" />
           </div>
@@ -195,6 +212,7 @@ import DataCard from "@/components/DataCard.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import LoadingState from "@/components/LoadingState.vue";
 import AppModal from "@/components/AppModal.vue";
+import SearchBox from "@/components/SearchBox.vue";
 
 export default defineComponent({
   name: "TableDisplay",
@@ -210,6 +228,7 @@ export default defineComponent({
     EmptyState,
     LoadingState,
     AppModal,
+    SearchBox,
   },
   data() {
     return {
@@ -238,6 +257,13 @@ export default defineComponent({
       signedUrls: {},
       thumbUrls: {},
       imagePreviewUrl: '',
+      tableSchema: [],
+      relationFields: [],
+      relationLabels: [],
+      relationSearchTerms: {},
+      relationOptions: {},
+      relationSelectedLabels: {},
+      relationSearchDebounce: {},
     };
   },
   computed: {
@@ -415,6 +441,48 @@ export default defineComponent({
       if (/^(text|mediumtext|longtext)/.test(t)) return 'textarea';
       return 'text';
     },
+    isRelationColumn(colIndex) {
+      return this.relationFields.includes(this.labels[colIndex]);
+    },
+    relationLabelFor(tr, colIndex) {
+      const field = this.labels[colIndex];
+      const row = this.relationLabels[tr[0]];
+      const label = row ? row[field] : null;
+      return label !== undefined && label !== null && label !== '' ? label : '—';
+    },
+    onRelationSearch(field) {
+      if (this.relationSearchDebounce[field.name]) {
+        clearTimeout(this.relationSearchDebounce[field.name]);
+      }
+      this.relationSearchDebounce[field.name] = setTimeout(() => {
+        this.fetchRelationOptions(field);
+      }, 300);
+    },
+    async fetchRelationOptions(field) {
+      try {
+        const res = await this.$axios.get('v2/tables/relation-options', {
+          params: {
+            project: this.$route.params.project,
+            table: this.$route.params.table,
+            field: field.name,
+            search: this.relationSearchTerms[field.name] || '',
+          }
+        });
+        this.relationOptions[field.name] = res.data.values || [];
+      } catch (error) {
+        console.error('Error loading relation options:', error);
+      }
+    },
+    selectRelationOption(field, opt) {
+      this.editFormValues[field.name] = opt.id;
+      this.relationSelectedLabels[field.name] = opt.label;
+      this.relationOptions[field.name] = [];
+      this.relationSearchTerms[field.name] = '';
+    },
+    clearRelationField(field) {
+      this.editFormValues[field.name] = '';
+      this.relationSelectedLabels[field.name] = '';
+    },
     handleSearch() {
       // Debounced server-side search across the full table (resets pagination).
       if (this.searchDebounce) {
@@ -441,15 +509,18 @@ export default defineComponent({
     },
     async loadEditFormData() {
       try {
-        const formResponse = await this.$axios.get(
-          "v2/tables/schema", {
-          params:
-          {
-            table_name: this.$route.params.table,
-            project: this.$route.params.project,
+        if (!this.tableSchema.length) {
+          const formResponse = await this.$axios.get(
+            "v2/tables/schema", {
+            params:
+            {
+              table_name: this.$route.params.table,
+              project: this.$route.params.project,
+            }
           }
+          );
+          this.tableSchema = formResponse.data.schema || [];
         }
-        );
 
         const entryResponse = await this.$axios.get(
           `v2/tables/entry/${this.edit_id}`, {
@@ -461,12 +532,18 @@ export default defineComponent({
         }
         );
 
-        this.editFormData = formResponse.data.schema || [];
+        this.editFormData = this.tableSchema;
         const entryData = entryResponse.data.entry || {};
 
         this.editFormValues = {};
+        this.relationSelectedLabels = {};
+        this.relationOptions = {};
+        this.relationSearchTerms = {};
         this.editFormData.forEach(field => {
           this.editFormValues[field.name] = entryData[field.name] || '';
+          if (field.type === 'relation') {
+            this.relationSelectedLabels[field.name] = entryData[field.name + '_label'] || '';
+          }
         });
 
       } catch (error) {
@@ -615,6 +692,8 @@ export default defineComponent({
           this.labels = newLabels;
           this.columnTypes = res.data.column_types || {};
           this.data = res.data.data;
+          this.relationFields = res.data.relation_fields || [];
+          this.relationLabels = res.data.relation_labels || {};
           this.load_more_btn = res.data.load_more_btn;
           this.total_rows = res.data.total_rows ?? (res.data.data ? res.data.data.length : 0);
           this.current_limit = 1;
@@ -645,6 +724,7 @@ export default defineComponent({
         (res.data.data || []).forEach(element => {
           this.data.push(element);
         });
+        Object.assign(this.relationLabels, res.data.relation_labels || {});
         this.load_more_btn = res.data.load_more_btn;
         this.loadImagePreviews();
       });
@@ -1295,6 +1375,72 @@ export default defineComponent({
 .modern-checkbox {
   width: 18px;
   height: 18px;
+  cursor: pointer;
+}
+
+.relation-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.12);
+  color: var(--primary-color);
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.relation-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.relation-results {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 4px;
+}
+
+.relation-result-item {
+  text-align: left;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  border-radius: var(--radius);
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.relation-result-item:hover {
+  background: var(--background);
+}
+
+.relation-current {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.relation-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 50%;
+  background: var(--border);
+  color: var(--text-secondary);
   cursor: pointer;
 }
 </style>

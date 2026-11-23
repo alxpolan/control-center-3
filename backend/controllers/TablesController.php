@@ -70,9 +70,64 @@ class TablesController
                 return 'BOOLEAN';
             case 'image':
                 return 'LONGTEXT';
+            case 'relation':
+                return 'INT NULL';
             default:
                 return 'VARCHAR(255)';
         }
+    }
+
+    private static function relationConstraintName(string $tableName, string $column): string
+    {
+        return 'fk_' . substr($tableName . '_' . $column, 0, 55);
+    }
+
+    /**
+     * Relation fields configured for a project's table, keyed by sanitized column name.
+     * @return array<string, array{relatedTable: string, relatedDisplayField: string}>
+     */
+    private static function getRelationMap(string $project, string $shortTableName): array
+    {
+        $map = [];
+        $row = query("SELECT table_json FROM table_settings WHERE table_name='$shortTableName' AND project='$project'");
+        if (!$row || mysqli_num_rows($row) === 0) {
+            return $map;
+        }
+
+        $settings = fetch_assoc($row);
+        $data = json_decode($settings['table_json'], true);
+        if (!$data || !isset($data['inputs'])) {
+            return $map;
+        }
+
+        foreach ($data['inputs'] as $input) {
+            if (($input['type'] ?? '') === 'relation' && !empty($input['relatedTable']) && !empty($input['relatedDisplayField'])) {
+                $map[self::sanitizeName($input['name'])] = [
+                    'relatedTable' => self::buildTableName($project, $input['relatedTable']),
+                    'relatedDisplayField' => self::sanitizeName($input['relatedDisplayField']),
+                ];
+            }
+        }
+
+        return $map;
+    }
+
+    private static function resolveRelationLabel(array $related, $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        $relatedTable = $related['relatedTable'];
+        $displayField = $related['relatedDisplayField'];
+        $escapedValue = escape_string((string) $value);
+
+        $labelRow = query("SELECT `$displayField` AS label FROM `$relatedTable` WHERE id='$escapedValue' LIMIT 1");
+        if ($labelRow && mysqli_num_rows($labelRow) > 0) {
+            return fetch_assoc($labelRow)['label'];
+        }
+
+        return null;
     }
 
     /**
@@ -113,16 +168,31 @@ class TablesController
             $sql = "CREATE TABLE $tableName (
         id INT AUTO_INCREMENT PRIMARY KEY";
 
+            $relationFields = [];
             foreach ($fields as $field) {
                 $name = self::sanitizeName($field['name']);
                 $type = self::mapFieldType($field['type']);
                 $sql .= ", $name $type";
+                if (($field['type'] ?? '') === 'relation' && !empty($field['relatedTable'])) {
+                    $relationFields[] = ['column' => $name, 'relatedTable' => self::buildTableName($project, $field['relatedTable'])];
+                }
             }
             $sql .= ", created_at DATETIME DEFAULT CURRENT_TIMESTAMP";
             $sql .= ");";
 
             if (query($sql)) {
-                $response->json(['success' => true, 'message' => $tableName . ' Created Successfully']);
+                $relationWarnings = [];
+                foreach ($relationFields as $rel) {
+                    $constraint = self::relationConstraintName($tableName, $rel['column']);
+                    if (!query("ALTER TABLE `$tableName` ADD CONSTRAINT `$constraint` FOREIGN KEY (`{$rel['column']}`) REFERENCES `{$rel['relatedTable']}`(id) ON DELETE SET NULL")) {
+                        $relationWarnings[] = "Could not link field '{$rel['column']}' to '{$rel['relatedTable']}' — the related table may not exist.";
+                    }
+                }
+                $result = ['success' => true, 'message' => $tableName . ' Created Successfully'];
+                if ($relationWarnings) {
+                    $result['relation_warnings'] = $relationWarnings;
+                }
+                $response->json($result);
                 return;
             }
         }
@@ -163,9 +233,11 @@ class TablesController
      */
     public function getData(Request $request, Response $response): void
     {
-        $tableName = self::sanitizeName(escape_string($request->input('table')));
+        $shortTableName = self::sanitizeName(escape_string($request->input('table')));
         $projectName = self::sanitizeName(escape_string($request->input('project')));
-        $tableName = $projectName . '_' . $tableName;
+        $tableName = $projectName . '_' . $shortTableName;
+
+        $relationMap = self::getRelationMap($projectName, $shortTableName);
 
         $data = query("SELECT * FROM `$tableName` LIMIT 100");
         $json = [];
@@ -181,6 +253,9 @@ class TablesController
                 $formattedRow = [];
                 foreach ($fieldNames as $field) {
                     $formattedRow[$field] = $row[$field];
+                    if (isset($relationMap[$field])) {
+                        $formattedRow[$field . '_label'] = self::resolveRelationLabel($relationMap[$field], $row[$field]);
+                    }
                 }
                 $json[] = $formattedRow;
             }
@@ -222,15 +297,16 @@ class TablesController
     public function submit(Request $request, Response $response): void
     {
         $form = json_decode($request->input('table'), true);
-        $tableName = escape_string($request->input('table_name'));
+        $shortTableName = escape_string($request->input('table_name'));
         $project = escape_string($request->input('project'));
 
-        if (!$form || !$tableName || !$project) {
+        if (!$form || !$shortTableName || !$project) {
             $response->error('form, table_name and project are required', 400);
             return;
         }
 
-        $tableName = self::buildTableName($project, $tableName);
+        $relationMap = self::getRelationMap($project, $shortTableName);
+        $tableName = self::buildTableName($project, $shortTableName);
 
         $columns = [];
         $values = [];
@@ -238,6 +314,15 @@ class TablesController
         foreach ($form as $fieldName => $fieldValue) {
             $fieldName = self::sanitizeName(escape_string($fieldName));
             $fieldValue = escape_string($fieldValue);
+
+            if (isset($relationMap[$fieldName]) && $fieldValue !== '') {
+                $exists = query("SELECT 1 FROM `{$relationMap[$fieldName]['relatedTable']}` WHERE id='$fieldValue' LIMIT 1");
+                if (!$exists || mysqli_num_rows($exists) === 0) {
+                    $response->error("Invalid relation value for field '$fieldName'", 400);
+                    return;
+                }
+            }
+
             $columns[] = $fieldName;
             $values[] = "'$fieldValue'";
         }
@@ -298,20 +383,30 @@ class TablesController
     {
         $id = escape_string($request->params['id']);
         $form = json_decode($request->input('table'), true);
-        $tableName = escape_string($request->input('table_name'));
+        $shortTableName = escape_string($request->input('table_name'));
         $project = escape_string($request->input('project'));
 
-        if (!$id || !$form || !$tableName || !$project) {
+        if (!$id || !$form || !$shortTableName || !$project) {
             $response->error('id, form, table_name and project are required', 400);
             return;
         }
 
-        $tableName = self::buildTableName($project, $tableName);
+        $relationMap = self::getRelationMap($project, $shortTableName);
+        $tableName = self::buildTableName($project, $shortTableName);
         $updates = [];
 
         foreach ($form as $fieldName => $fieldValue) {
             $fieldName = self::sanitizeName(escape_string($fieldName));
             $fieldValue = escape_string($fieldValue);
+
+            if (isset($relationMap[$fieldName]) && $fieldValue !== '') {
+                $exists = query("SELECT 1 FROM `{$relationMap[$fieldName]['relatedTable']}` WHERE id='$fieldValue' LIMIT 1");
+                if (!$exists || mysqli_num_rows($exists) === 0) {
+                    $response->error("Invalid relation value for field '$fieldName'", 400);
+                    return;
+                }
+            }
+
             $updates[] = "$fieldName = '$fieldValue'";
         }
 
@@ -465,6 +560,14 @@ class TablesController
                         if (!query($alterSql)) {
                             throw new Exception("Fehler beim Hinzufügen der Spalte: $fieldName");
                         }
+
+                        if (($field['type'] ?? '') === 'relation' && !empty($field['relatedTable'])) {
+                            $relatedPhysical = self::buildTableName($project, $field['relatedTable']);
+                            $constraint = self::relationConstraintName($tableName, $fieldName);
+                            if (!query("ALTER TABLE `$tableName` ADD CONSTRAINT `$constraint` FOREIGN KEY (`$fieldName`) REFERENCES `$relatedPhysical`(id) ON DELETE SET NULL")) {
+                                throw new Exception("Fehler beim Erstellen der Relation: $fieldName");
+                            }
+                        }
                     }
                 }
             }
@@ -506,7 +609,9 @@ class TablesController
                         'label' => $input['label'] ?? $input['name'],
                         'type' => $input['type'] ?? 'text',
                         'placeholder' => $input['placeholder'] ?? '',
-                        'options' => $input['options'] ?? []
+                        'options' => $input['options'] ?? [],
+                        'relatedTable' => $input['relatedTable'] ?? '',
+                        'relatedDisplayField' => $input['relatedDisplayField'] ?? ''
                     ];
                 }
                 $response->json(['success' => true, 'schema' => $schema]);
@@ -525,19 +630,23 @@ class TablesController
     public function getEntry(Request $request, Response $response): void
     {
         $entryId = escape_string($request->params['id']);
-        $tableName = escape_string($request->input('table_name'));
+        $shortTableName = escape_string($request->input('table_name'));
         $project = escape_string($request->input('project'));
 
-        if (!$entryId || !$tableName || !$project) {
+        if (!$entryId || !$shortTableName || !$project) {
             $response->error('id, table_name and project are required', 400);
             return;
         }
 
-        $tableName = self::buildTableName($project, $tableName);
+        $relationMap = self::getRelationMap($project, $shortTableName);
+        $tableName = self::buildTableName($project, $shortTableName);
 
         $query = query("SELECT * FROM `$tableName` WHERE id='$entryId'");
         if (mysqli_num_rows($query) > 0) {
             $entry = fetch_assoc($query);
+            foreach ($relationMap as $field => $related) {
+                $entry[$field . '_label'] = self::resolveRelationLabel($related, $entry[$field] ?? null);
+            }
             $response->json(['success' => true, 'entry' => $entry]);
         } else {
             $response->json(['success' => false, 'error' => 'Entry not found']);
@@ -769,6 +878,63 @@ class TablesController
         } else {
             $response->json([]);
         }
+    }
+
+    /**
+     * GET /v2/tables/relation-options
+     * Search rows of a relation field's related table, for the picker UI
+     */
+    public function getRelationOptions(Request $request, Response $response): void
+    {
+        $project = escape_string($request->input('project'));
+        $tableName = escape_string($request->input('table'));
+        $field = escape_string($request->input('field'));
+
+        if (!$project || !$tableName || !$field) {
+            $response->error('project, table and field are required', 400);
+            return;
+        }
+
+        $relationMap = self::getRelationMap($project, $tableName);
+        $fieldName = self::sanitizeName($field);
+
+        if (!isset($relationMap[$fieldName])) {
+            $response->error('Not a relation field', 400);
+            return;
+        }
+
+        $relatedTable = $relationMap[$fieldName]['relatedTable'];
+        $displayField = $relationMap[$fieldName]['relatedDisplayField'];
+
+        $columnsResult = query("SHOW COLUMNS FROM `$relatedTable`");
+        $columns = [];
+        if ($columnsResult) {
+            while ($col = mysqli_fetch_assoc($columnsResult)) {
+                $columns[] = $col['Field'];
+            }
+        }
+
+        if (!in_array($displayField, $columns, true)) {
+            $response->error('Invalid display field configuration', 400);
+            return;
+        }
+
+        $searchSql = '';
+        $search = trim((string) $request->input('search', ''));
+        if ($search !== '') {
+            $term = escape_string(str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search));
+            $searchSql = " WHERE `$displayField` LIKE '%$term%'";
+        }
+
+        $result = query("SELECT id, `$displayField` AS label FROM `$relatedTable`$searchSql ORDER BY `$displayField` LIMIT 50");
+        $values = [];
+        if ($result) {
+            while ($row = fetch_assoc($result)) {
+                $values[] = ['id' => $row['id'], 'label' => $row['label']];
+            }
+        }
+
+        $response->json(['success' => true, 'values' => $values]);
     }
 
     /**

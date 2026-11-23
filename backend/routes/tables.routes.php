@@ -28,6 +28,9 @@ $router->group('/v2/tables', function ($router) {
     // GET /v2/tables/tables-from-project?source_project=...
     $router->get('/tables-from-project', [TablesController::class, 'getTablesFromProject']);
 
+    // GET /v2/tables/relation-options?project=...&table=...&field=...&search=...
+    $router->get('/relation-options', [TablesController::class, 'getRelationOptions']);
+
     // POST /v2/tables
     $router->post('/', [TablesController::class, 'create']);
 

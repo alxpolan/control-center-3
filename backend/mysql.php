@@ -18,6 +18,66 @@ function mysql_table_pk($table, $columnsArray)
     return 'id';
 }
 
+// Relation fields (type 'relation') configured for a physical table, resolved
+// by scanning table_settings for the row whose project+table_name builds this
+// physical name. Returns [columnName => ['relatedTable' => physical name, 'relatedDisplayField' => column]].
+function mysql_relation_fields($physicalTableName)
+{
+    $relations = [];
+    $rows = query("SELECT table_name, project, table_json FROM table_settings");
+    if (!$rows) {
+        return $relations;
+    }
+
+    while ($row = fetch_assoc($rows)) {
+        if (createTableName($row['project'] . "_" . $row['table_name']) !== $physicalTableName) {
+            continue;
+        }
+
+        $data = json_decode($row['table_json'], true);
+        if (!$data || !isset($data['inputs'])) {
+            break;
+        }
+
+        foreach ($data['inputs'] as $input) {
+            if (($input['type'] ?? '') !== 'relation' || empty($input['relatedTable']) || empty($input['relatedDisplayField'])) {
+                continue;
+            }
+
+            $fieldName = str_replace(
+                ["-", "ä", "Ä", "ü", "Ü", "ö", "Ö", "(", ")", " ", ".", ",", "!", "?", "@", "#", "$", "%", "^", "&", "*", "+", "=", "[", "]", "{", "}", "|", "\\", ":", ";", "\"", "'", "<", ">", "/"],
+                ["_", "a", "a", "u", "u", "o", "o", "", "", "_", "_", "_", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""],
+                strtolower($input['name'])
+            );
+
+            $relations[$fieldName] = [
+                'relatedTable' => createTableName($row['project'] . "_" . $input['relatedTable']),
+                'relatedDisplayField' => $input['relatedDisplayField'],
+            ];
+        }
+        break;
+    }
+
+    return $relations;
+}
+
+// LEFT JOIN clause + extra SELECT columns ("<field>_label") for a table's relation fields.
+function mysql_relation_join_sql($tbName, $relations)
+{
+    $joinSql = '';
+    $selectExtra = '';
+    $i = 0;
+    foreach ($relations as $field => $rel) {
+        $alias = "rel_$i";
+        $relatedTable = escape_string($rel['relatedTable']);
+        $displayField = escape_string($rel['relatedDisplayField']);
+        $joinSql .= " LEFT JOIN `$relatedTable` AS `$alias` ON `$tbName`.`$field` = `$alias`.`id`";
+        $selectExtra .= ", `$alias`.`$displayField` AS `{$field}_label`";
+        $i++;
+    }
+    return [$joinSql, $selectExtra];
+}
+
 if (isset($_POST['getTables']) && $_POST['getTables']) {
     $tables = query("SHOW TABLES");
     $i = 0;
@@ -81,15 +141,15 @@ if (isset($_POST['getTables']) && $_POST['getTables']) {
     // Optional sorting: sort the FULL table in SQL so pagination
     // (limit + load more) returns rows in the requested order.
     // Column is whitelisted against the real table columns.
-    $sort_column = "`$primary_key`";
+    $sort_column = "`$tbName`.`$primary_key`";
     $sort_direction = "ASC";
     if (isset($_POST['sort_column']) && in_array($_POST['sort_column'], $columnsArray ?? [])) {
-        $sort_column = "`" . escape_string($_POST['sort_column']) . "`";
+        $sort_column = "`$tbName`.`" . escape_string($_POST['sort_column']) . "`";
     }
     if (isset($_POST['sort_direction']) && strtolower($_POST['sort_direction']) === 'desc') {
         $sort_direction = "DESC";
     }
-    $order_by = "ORDER BY $sort_column $sort_direction, `$primary_key` $sort_direction";
+    $order_by = "ORDER BY $sort_column $sort_direction, `$tbName`.`$primary_key` $sort_direction";
 
     // Optional search: filter the FULL table in SQL across all columns.
     $search_sql = "";
@@ -97,15 +157,19 @@ if (isset($_POST['getTables']) && $_POST['getTables']) {
         $term = escape_string(str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], trim($_POST['search'])));
         $likes = [];
         foreach ($columnsArray ?? [] as $col) {
-            $likes[] = "`" . escape_string($col) . "` LIKE '%$term%'";
+            $likes[] = "`$tbName`.`" . escape_string($col) . "` LIKE '%$term%'";
         }
         if ($likes) {
             $search_sql = " WHERE (" . implode(" OR ", $likes) . ")";
         }
     }
 
+    $relations = mysql_relation_fields($tbName);
+    $json['relation_fields'] = array_keys($relations);
+    list($relationJoinSql, $relationSelectExtra) = mysql_relation_join_sql($tbName, $relations);
+
     if (
-        $data = query("SELECT * FROM `$tbName`$search_sql $order_by" . $sql_limit)
+        $data = query("SELECT `$tbName`.*$relationSelectExtra FROM `$tbName`$relationJoinSql$search_sql $order_by" . $sql_limit)
     ) {
         if (isset($_POST['limit'])) {
             $num_rows = 0;
@@ -129,6 +193,11 @@ if (isset($_POST['getTables']) && $_POST['getTables']) {
 
             }
             $json['data'][$gg] = $tr;
+
+            foreach ($relations as $field => $rel) {
+                $json['relation_labels'][$d[$primary_key]][$field] = $d[$field . '_label'] ?? null;
+            }
+
             $gg++;
         }
     }
@@ -154,15 +223,15 @@ if (isset($_POST['getTables']) && $_POST['getTables']) {
     $primary_key = mysql_table_pk($tbName, $columnsArray ?? []);
 
     // Same ordering as getTableByName so follow-up pages continue the sort order.
-    $sort_column = "`$primary_key`";
+    $sort_column = "`$tbName`.`$primary_key`";
     $sort_direction = "ASC";
     if (isset($_POST['sort_column']) && in_array($_POST['sort_column'], $columnsArray ?? [])) {
-        $sort_column = "`" . escape_string($_POST['sort_column']) . "`";
+        $sort_column = "`$tbName`.`" . escape_string($_POST['sort_column']) . "`";
     }
     if (isset($_POST['sort_direction']) && strtolower($_POST['sort_direction']) === 'desc') {
         $sort_direction = "DESC";
     }
-    $order_by = "ORDER BY $sort_column $sort_direction, `$primary_key` $sort_direction";
+    $order_by = "ORDER BY $sort_column $sort_direction, `$tbName`.`$primary_key` $sort_direction";
 
     // Same search filter as getTableByName so paging continues the filtered set.
     $search_sql = "";
@@ -170,7 +239,7 @@ if (isset($_POST['getTables']) && $_POST['getTables']) {
         $term = escape_string(str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], trim($_POST['search'])));
         $likes = [];
         foreach ($columnsArray ?? [] as $col) {
-            $likes[] = "`" . escape_string($col) . "` LIKE '%$term%'";
+            $likes[] = "`$tbName`.`" . escape_string($col) . "` LIKE '%$term%'";
         }
         if ($likes) {
             $search_sql = " WHERE (" . implode(" OR ", $likes) . ")";
@@ -186,7 +255,10 @@ if (isset($_POST['getTables']) && $_POST['getTables']) {
         $json['load_more_btn'] = true;
     }
 
-    if ($data = query("SELECT * FROM `$tbName`$search_sql $order_by LIMIT 30 OFFSET " . $offset)) {
+    $relations = mysql_relation_fields($tbName);
+    list($relationJoinSql, $relationSelectExtra) = mysql_relation_join_sql($tbName, $relations);
+
+    if ($data = query("SELECT `$tbName`.*$relationSelectExtra FROM `$tbName`$relationJoinSql$search_sql $order_by LIMIT 30 OFFSET " . $offset)) {
 
         $gg = 0;
         $columns = query("SHOW COLUMNS FROM `$tbName`");
@@ -199,6 +271,11 @@ if (isset($_POST['getTables']) && $_POST['getTables']) {
 
             }
             $json['data'][$gg] = $tr;
+
+            foreach ($relations as $field => $rel) {
+                $json['relation_labels'][$d[$primary_key]][$field] = $d[$field . '_label'] ?? null;
+            }
+
             $gg++;
         }
     }
@@ -216,36 +293,52 @@ if (isset($_POST['getTables']) && $_POST['getTables']) {
     if (!in_array($_POST['fieldName'] ?? '', $columnsArray)) {
         $json['error'] = "Unknown field.";
     } else {
-        $fieldName = "`" . escape_string($_POST['fieldName']) . "`";
+        $rawFieldName = $_POST['fieldName'];
+        $fieldName = "`" . escape_string($rawFieldName) . "`";
         $newValue = escape_string($_POST['newValue']);
 
-        $primaryKey = mysql_table_pk($tableName, $columnsArray);
+        $relations = mysql_relation_fields($tableName);
+        $relationError = null;
+        if (isset($relations[$rawFieldName]) && $newValue !== '') {
+            $related = $relations[$rawFieldName];
+            $relatedTable = escape_string($related['relatedTable']);
+            $relExists = query("SELECT 1 FROM `$relatedTable` WHERE id = '$newValue' LIMIT 1");
+            if (!$relExists || mysqli_num_rows($relExists) === 0) {
+                $relationError = "Invalid relation value for field '$rawFieldName'.";
+            }
+        }
 
-        if (isset($_POST['keyValue']) && $_POST['keyValue'] !== '') {
-            // Preferred: address the row by primary key value.
-            // Stable under sorting, searching and pagination.
-            $keyValue = escape_string($_POST['keyValue']);
-            $exists = query("SELECT 1 FROM `$tableName` WHERE `$primaryKey` = '$keyValue' LIMIT 1");
-            if ($exists && mysqli_num_rows($exists) > 0) {
-                if (query("UPDATE `$tableName` SET $fieldName = '$newValue' WHERE `$primaryKey` = '$keyValue' LIMIT 1")) {
+        if ($relationError) {
+            $json['error'] = $relationError;
+        } else {
+            $primaryKey = mysql_table_pk($tableName, $columnsArray);
+
+            if (isset($_POST['keyValue']) && $_POST['keyValue'] !== '') {
+                // Preferred: address the row by primary key value.
+                // Stable under sorting, searching and pagination.
+                $keyValue = escape_string($_POST['keyValue']);
+                $exists = query("SELECT 1 FROM `$tableName` WHERE `$primaryKey` = '$keyValue' LIMIT 1");
+                if ($exists && mysqli_num_rows($exists) > 0) {
+                    if (query("UPDATE `$tableName` SET $fieldName = '$newValue' WHERE `$primaryKey` = '$keyValue' LIMIT 1")) {
+                        $json['success'] = true;
+                    } else {
+                        $json['error'] = "Failed to update the field.";
+                    }
+                } else {
+                    $json['error'] = "Row not found.";
+                }
+            } elseif (isset($_POST['rowIndex'])) {
+                // Legacy fallback: resolve the row by position in default order.
+                $rowIndex = (int) $_POST['rowIndex'];
+                $primaryKeyValue = fetch_assoc(query("SELECT `$primaryKey` FROM `$tableName` LIMIT $rowIndex, 1"))[$primaryKey];
+                if (query("UPDATE `$tableName` SET $fieldName = '$newValue' WHERE `$primaryKey` = '$primaryKeyValue'")) {
                     $json['success'] = true;
                 } else {
                     $json['error'] = "Failed to update the field.";
                 }
             } else {
-                $json['error'] = "Row not found.";
+                $json['error'] = "Missing row identifier.";
             }
-        } elseif (isset($_POST['rowIndex'])) {
-            // Legacy fallback: resolve the row by position in default order.
-            $rowIndex = (int) $_POST['rowIndex'];
-            $primaryKeyValue = fetch_assoc(query("SELECT `$primaryKey` FROM `$tableName` LIMIT $rowIndex, 1"))[$primaryKey];
-            if (query("UPDATE `$tableName` SET $fieldName = '$newValue' WHERE `$primaryKey` = '$primaryKeyValue'")) {
-                $json['success'] = true;
-            } else {
-                $json['error'] = "Failed to update the field.";
-            }
-        } else {
-            $json['error'] = "Missing row identifier.";
         }
     }
 } elseif (isset($_POST['deleteRow']) && isset($_POST['tableName'])) {
@@ -300,28 +393,47 @@ if (isset($_POST['getTables']) && $_POST['getTables']) {
         if (!is_array($data)) {
             $json['error'] = "Invalid row data.";
         } else {
-            $primaryKey = mysql_table_pk($tableName, $columnsArray);
-
-            $fields = [];
-            $values = [];
+            $relations = mysql_relation_fields($tableName);
+            $relationError = null;
             foreach ($data as $field => $value) {
-                if (!in_array($field, $columnsArray, true)) {
-                    continue;
+                if (isset($relations[$field]) && $value !== '' && $value !== null) {
+                    $related = $relations[$field];
+                    $relatedTable = escape_string($related['relatedTable']);
+                    $escapedValue = escape_string($value);
+                    $relExists = query("SELECT 1 FROM `$relatedTable` WHERE id = '$escapedValue' LIMIT 1");
+                    if (!$relExists || mysqli_num_rows($relExists) === 0) {
+                        $relationError = "Invalid relation value for field '$field'.";
+                        break;
+                    }
                 }
-                if ($field === $primaryKey && ($extra[$field] ?? '') === 'auto_increment') {
-                    continue;
-                }
-                $fields[] = "`" . escape_string($field) . "`";
-                $values[] = "'" . escape_string((string) $value) . "'";
             }
 
-            if (!$fields) {
-                $json['error'] = "No valid values provided.";
-            } elseif (query("INSERT INTO `$tableName` (" . implode(',', $fields) . ") VALUES (" . implode(',', $values) . ")")) {
-                $json['success'] = true;
-                $json['id'] = mysqli_insert_id($GLOBALS['con']);
+            if ($relationError) {
+                $json['error'] = $relationError;
             } else {
-                $json['error'] = "Failed to insert the row.";
+                $primaryKey = mysql_table_pk($tableName, $columnsArray);
+
+                $fields = [];
+                $values = [];
+                foreach ($data as $field => $value) {
+                    if (!in_array($field, $columnsArray, true)) {
+                        continue;
+                    }
+                    if ($field === $primaryKey && ($extra[$field] ?? '') === 'auto_increment') {
+                        continue;
+                    }
+                    $fields[] = "`" . escape_string($field) . "`";
+                    $values[] = "'" . escape_string((string) $value) . "'";
+                }
+
+                if (!$fields) {
+                    $json['error'] = "No valid values provided.";
+                } elseif (query("INSERT INTO `$tableName` (" . implode(',', $fields) . ") VALUES (" . implode(',', $values) . ")")) {
+                    $json['success'] = true;
+                    $json['id'] = mysqli_insert_id($GLOBALS['con']);
+                } else {
+                    $json['error'] = "Failed to insert the row.";
+                }
             }
         }
     }

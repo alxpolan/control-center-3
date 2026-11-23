@@ -21,9 +21,16 @@ function mapFieldType($type)
             return 'BOOLEAN';
         case 'image':
             return 'LONGTEXT';
+        case 'relation':
+            return 'INT NULL';
         default:
             return 'VARCHAR(255)';
     }
+}
+
+function relationConstraintName($tableName, $column)
+{
+    return 'fk_' . substr($tableName . '_' . $column, 0, 55);
 }
 
 if (isset($_POST['create_table']) && isset($_POST['table']) && isset($_POST['name']) && isset($_POST['project'])) {
@@ -51,16 +58,33 @@ if (isset($_POST['create_table']) && isset($_POST['table']) && isset($_POST['nam
             $sql = "CREATE TABLE $tableName (
         id INT AUTO_INCREMENT PRIMARY KEY";
 
+            $relationFields = [];
             foreach ($fields as $field) {
                 $name = str_replace(["-", "ä", "Ä", "ü", "Ü", "ö", "Ö", "(", ")", " ", ".", ",", "!", "?", "@", "#", "$", "%", "^", "&", "*", "+", "=", "[", "]", "{", "}", "|", "\\", ":", ";", "\"", "'", "<", ">", "/"], ["_", "a", "a", "u", "u", "o", "o", "", "", "_", "_", "_", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""], $field['name']);
                 $type = mapFieldType($field['type']);
                 $sql .= ", $name $type";
+                if (($field['type'] ?? '') === 'relation' && !empty($field['relatedTable'])) {
+                    // Same sanitizer as $tableName above (not createTableName()/createLink(), which
+                    // transliterate differently) — must match how the related table's real name was built.
+                    $relatedPhysical = str_replace(["-", " ", "ä", "Ä", "ü", "Ü", "ö", "Ö"], ["_", "_", "a", "a", "u", "u", "o", "o"], strtolower($project . "_" . $field['relatedTable']));
+                    $relationFields[] = ['column' => $name, 'relatedTable' => $relatedPhysical];
+                }
             }
             $sql .= ", created_at DATETIME DEFAULT CURRENT_TIMESTAMP";
             $sql .= ");";
 
             if (query($sql)) {
+                $relationWarnings = [];
+                foreach ($relationFields as $rel) {
+                    $constraint = relationConstraintName($tableName, $rel['column']);
+                    if (!query("ALTER TABLE `$tableName` ADD CONSTRAINT `$constraint` FOREIGN KEY (`{$rel['column']}`) REFERENCES `{$rel['relatedTable']}`(id) ON DELETE SET NULL")) {
+                        $relationWarnings[] = $rel['column'];
+                    }
+                }
                 echo $tableName . " Created Successfully!!!";
+                if ($relationWarnings) {
+                    echo " (warning: could not link field(s): " . implode(', ', $relationWarnings) . ")";
+                }
             }
         } else {
             echo "Ungültiges JSON-Format.";
@@ -307,12 +331,20 @@ if (isset($_POST['create_table']) && isset($_POST['table']) && isset($_POST['nam
             
             foreach ($formData['inputs'] as $field) {
                 $fieldName = str_replace(["-", "ä", "Ä", "ü", "Ü", "ö", "Ö", "(", ")", " ", ".", ",", "!", "?", "@", "#", "$", "%", "^", "&", "*", "+", "=", "[", "]", "{", "}", "|", "\\", ":", ";", "\"", "'", "<", ">", "/"], ["_", "a", "a", "u", "u", "o", "o", "", "", "_", "_", "_", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""], $field['name']);
-                
+
                 if (!in_array($fieldName, $existing_columns)) {
                     $fieldType = mapFieldType($field['type']);
                     $alter_sql = "ALTER TABLE `$tableName` ADD COLUMN `$fieldName` $fieldType";
                     if (!query($alter_sql)) {
                         throw new Exception("Fehler beim Hinzufügen der Spalte: $fieldName");
+                    }
+
+                    if (($field['type'] ?? '') === 'relation' && !empty($field['relatedTable'])) {
+                        $relatedPhysical = createTableName($project . "_" . $field['relatedTable']);
+                        $constraint = relationConstraintName($tableName, $fieldName);
+                        if (!query("ALTER TABLE `$tableName` ADD CONSTRAINT `$constraint` FOREIGN KEY (`$fieldName`) REFERENCES `$relatedPhysical`(id) ON DELETE SET NULL")) {
+                            throw new Exception("Fehler beim Erstellen der Relation: $fieldName");
+                        }
                     }
                 }
             }
@@ -344,7 +376,9 @@ if (isset($_POST['create_table']) && isset($_POST['table']) && isset($_POST['nam
                     'label' => $input['label'] ?? $input['name'],
                     'type' => $input['type'] ?? 'text',
                     'placeholder' => $input['placeholder'] ?? '',
-                    'options' => $input['options'] ?? []
+                    'options' => $input['options'] ?? [],
+                    'relatedTable' => $input['relatedTable'] ?? '',
+                    'relatedDisplayField' => $input['relatedDisplayField'] ?? ''
                 ];
             }
             echo json_encode(['success' => true, 'schema' => $schema]);

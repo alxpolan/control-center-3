@@ -203,11 +203,25 @@
                       </button>
                     </div>
 
-                    <div class="sub-section" v-if="input.type === 'select2'">
-                      <label class="field-label">Options</label>
-                      <ion-select class="modern-select" v-model="input.optionList[0].value">
-                      </ion-select>
-                      <div v-for="form in forms" :key="form"></div>
+                    <div class="sub-section" v-if="input.type === 'relation'">
+                      <label class="field-label">Related table</label>
+                      <select class="modern-select" v-model="input.relatedTable" @change="input.relatedDisplayField = ''">
+                        <option value="">Select table</option>
+                        <option v-for="form in forms" :key="form.table.title" :value="toName(form.table.title)">
+                          {{ form.table.title }}
+                        </option>
+                      </select>
+                      <template v-for="form in forms" :key="form.table.title">
+                        <div v-if="toName(form.table.title) === input.relatedTable" class="field" style="margin-top: 12px;">
+                          <label class="field-label">Display field</label>
+                          <select class="modern-select" v-model="input.relatedDisplayField">
+                            <option value="">Select field</option>
+                            <option v-for="formInput in form.table.inputs" :key="formInput.name" :value="formInput.name">
+                              {{ formInput.label }}
+                            </option>
+                          </select>
+                        </div>
+                      </template>
                     </div>
 
                     <div class="sub-section" v-if="input.type === 'operation'">
@@ -265,6 +279,8 @@ export default defineComponent({
           placeholder: "",
           type: "text",
           optionList: [{ value: "" }],
+          relatedTable: "",
+          relatedDisplayField: "",
         },
       ],
       inputTypes: [
@@ -279,7 +295,7 @@ export default defineComponent({
         { value: "date", label: "Date" },
         { value: "time", label: "Time" },
         { value: "select", label: "Select" },
-        { value: "select2", label: "Select from Form (Form pipeline)" },
+        { value: "relation", label: "Relation (link to another table)" },
         { value: "operation", label: "Mathematic Operation" },
         { value: "image", label: "File / Image" },
       ],
@@ -420,19 +436,22 @@ export default defineComponent({
         placeholder: "",
         type: "text",
         optionList: [],
+        relatedTable: "",
+        relatedDisplayField: "",
       });
     },
     removeInput(index) {
       this.formInputs.splice(index, 1);
     },
     onTypeChange(index, type) {
-      console.log(index, type);
-      if (type == "select2") {
-        this.formInputs[index].optionList = [{ value: "" }, { value: "" }];
-      } else if (type == "operation") {
+      if (type == "operation") {
         this.formInputs[index].optionList = [{ value: "" }, { value: "" }, { value: "" }];
       } else {
         this.formInputs[index].optionList = [{ value: "" }];
+      }
+      if (type !== "relation") {
+        this.formInputs[index].relatedTable = "";
+        this.formInputs[index].relatedDisplayField = "";
       }
     },
     addOption(input) {
@@ -456,9 +475,10 @@ export default defineComponent({
                 label: option.value,
               }))
               : [],
+          relatedTable: input.type === "relation" ? input.relatedTable : undefined,
+          relatedDisplayField: input.type === "relation" ? input.relatedDisplayField : undefined,
         })),
       };
-      console.log(formData);
       this.jsonData = JSON.stringify(formData, null, 2);
       this.$axios
         .post(
@@ -500,7 +520,9 @@ export default defineComponent({
             placeholder: input.label,
             type: input.type,
             optionList: input.optionList ? input.optionList :
-              (input.options ? input.options.map(opt => ({ value: opt })) : [{ value: "" }])
+              (input.options ? input.options.map(opt => ({ value: opt })) : [{ value: "" }]),
+            relatedTable: input.relatedTable || "",
+            relatedDisplayField: input.relatedDisplayField || "",
           }));
 
           console.log(this.formInputs);

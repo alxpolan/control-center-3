@@ -153,6 +153,48 @@
                     </div>
                   </div>
 
+                  <div v-if="input.type === 'relation'" class="options-section">
+                    <label class="form-label">Relation Configuration</label>
+                    <div class="field-row">
+                      <div class="form-group">
+                        <select
+                          v-model="input.relatedTable"
+                          class="modern-select"
+                          @change="input.relatedDisplayField = ''"
+                        >
+                          <option value="">Select Table</option>
+                          <option
+                            v-for="form in forms"
+                            :key="form.table.title"
+                            :value="toName(form.table.title)"
+                          >
+                            {{ form.table.title }}
+                          </option>
+                        </select>
+                      </div>
+                      <div v-for="form in forms" :key="form">
+                        <div
+                          v-if="toName(form.table.title) == input.relatedTable"
+                          class="form-group"
+                        >
+                          <select
+                            v-model="input.relatedDisplayField"
+                            class="modern-select"
+                          >
+                            <option value="">Select Display Field</option>
+                            <option
+                              v-for="formInput in form.table.inputs"
+                              :key="formInput.name"
+                              :value="formInput.name"
+                            >
+                              {{ formInput.label }}
+                            </option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
                   <div v-if="input.type === 'operation'" class="options-section">
                     <label class="form-label">Mathematical Operation</label>
                     <div class="field-row">
@@ -255,7 +297,7 @@ export default defineComponent({
         { value: "date", label: "Date" },
         { value: "time", label: "Time" },
         { value: "select", label: "Select" },
-        { value: "select2", label: "Select from Form (Form pipeline)" },
+        { value: "relation", label: "Relation (link to another table)" },
         { value: "operation", label: "Mathematic Operation" },
         { value: "image", label: "File / Image" },
       ]
@@ -296,7 +338,6 @@ export default defineComponent({
         const formData = response.data.table;
         this.title = formData.title;
         
-        // Convert existing inputs to the format expected by the form editor
         this.formInputs = formData.inputs.map(input => ({
           label: input.label,
           placeholder: input.placeholder || '',
@@ -305,7 +346,9 @@ export default defineComponent({
             { value: "" },
             { value: "" },
             { value: "" }
-          ]
+          ],
+          relatedTable: input.relatedTable || '',
+          relatedDisplayField: input.relatedDisplayField || '',
         }));
       } catch (error) {
         console.error('Error loading form data:', error);
@@ -338,13 +381,15 @@ export default defineComponent({
         placeholder: "",
         type: "text",
         optionList: [{ value: "" }, { value: "" }, { value: "" }],
+        relatedTable: "",
+        relatedDisplayField: "",
       });
     },
-    
+
     removeInput(index) {
       this.formInputs.splice(index, 1);
     },
-    
+
     onTypeChange(index, newType) {
       const input = this.formInputs[index];
       input.type = newType;
@@ -352,6 +397,13 @@ export default defineComponent({
         input.optionList = [{ value: "" }];
       } else if (newType !== "select" && newType !== "select2" && newType !== "operation") {
         input.optionList = [{ value: "" }, { value: "" }, { value: "" }];
+      }
+      if (newType === "relation") {
+        input.relatedTable = input.relatedTable || "";
+        input.relatedDisplayField = input.relatedDisplayField || "";
+      } else {
+        input.relatedTable = "";
+        input.relatedDisplayField = "";
       }
     },
     
@@ -383,6 +435,8 @@ export default defineComponent({
                   label: option.value,
                 }))
               : [],
+          relatedTable: input.type === "relation" ? input.relatedTable : undefined,
+          relatedDisplayField: input.type === "relation" ? input.relatedDisplayField : undefined,
         })),
       };
 
