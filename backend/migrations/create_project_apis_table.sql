@@ -73,7 +73,6 @@ CREATE TABLE IF NOT EXISTS `api_usage_logs` (
 
 -- Insert sample CMS APIs that your system provides
 INSERT INTO `cms_apis` (`name`, `slug`, `description`, `icon`, `category`, `endpoint_base`, `documentation_url`) VALUES
-('User Management API', 'user-management', 'Manage users, authentication, and permissions', 'people-outline', 'auth', '/api/v1/users', '/docs/apis/user-management'),
 ('File Storage API', 'file-storage', 'Upload, download, and manage files', 'folder-outline', 'storage', '/api/v1/files', '/docs/apis/file-storage'),
 ('Database API', 'database', 'Perform database operations and queries', 'server-outline', 'data', '/api/v1/database', '/docs/apis/database'),
 ('Notification API', 'notifications', 'Send push notifications and emails', 'notifications-outline', 'communication', '/api/v1/notifications', '/docs/apis/notifications'),
@@ -93,32 +92,14 @@ INSERT INTO `cms_apis` (`name`, `slug`, `description`, `icon`, `category`, `endp
 ('QR Code API', 'qrcode', 'Generate QR codes for various data types', 'qr-code-outline', 'utility', '/sdk/qrcode', '/docs/apis/qrcode'),
 ('Geolocation API', 'geolocation', 'Location services, geocoding, and maps', 'location-outline', 'data', '/sdk/geolocation', '/docs/apis/geolocation');
 
--- Insert sample endpoints for User Management API
+-- Insert sample endpoints for File Storage API
 INSERT INTO `cms_api_endpoints` (`api_id`, `name`, `method`, `endpoint`, `description`, `parameters`, `response_schema`) VALUES
-(1, 'Get All Users', 'GET', '/users', 'Retrieve all users with pagination', 
- JSON_OBJECT('page', JSON_OBJECT('type', 'integer', 'default', 1), 'limit', JSON_OBJECT('type', 'integer', 'default', 10)),
- JSON_OBJECT('users', 'array', 'total', 'integer', 'page', 'integer')),
-(1, 'Get User by ID', 'GET', '/users/{id}', 'Retrieve a specific user by ID',
- JSON_OBJECT('id', JSON_OBJECT('type', 'integer', 'required', true)),
- JSON_OBJECT('user', 'object')),
-(1, 'Create User', 'POST', '/users', 'Create a new user',
- JSON_OBJECT('email', JSON_OBJECT('type', 'string', 'required', true), 'name', JSON_OBJECT('type', 'string', 'required', true)),
- JSON_OBJECT('user', 'object', 'message', 'string')),
-(1, 'Update User', 'PUT', '/users/{id}', 'Update an existing user',
- JSON_OBJECT('id', JSON_OBJECT('type', 'integer', 'required', true), 'email', JSON_OBJECT('type', 'string'), 'name', JSON_OBJECT('type', 'string')),
- JSON_OBJECT('user', 'object', 'message', 'string')),
-(1, 'Delete User', 'DELETE', '/users/{id}', 'Delete a user',
- JSON_OBJECT('id', JSON_OBJECT('type', 'integer', 'required', true)),
- JSON_OBJECT('message', 'string'));
-
--- Insert sample endpoints for File Storage API  
-INSERT INTO `cms_api_endpoints` (`api_id`, `name`, `method`, `endpoint`, `description`, `parameters`, `response_schema`) VALUES
-(2, 'Upload File', 'POST', '/files/upload', 'Upload a new file',
+(1, 'Upload File', 'POST', '/files/upload', 'Upload a new file',
  JSON_OBJECT('file', JSON_OBJECT('type', 'file', 'required', true), 'folder', JSON_OBJECT('type', 'string')),
  JSON_OBJECT('file', 'object', 'url', 'string')),
-(2, 'Get File Info', 'GET', '/files/{id}', 'Get file information',
+(1, 'Get File Info', 'GET', '/files/{id}', 'Get file information',
  JSON_OBJECT('id', JSON_OBJECT('type', 'string', 'required', true)),
  JSON_OBJECT('file', 'object')),
-(2, 'Delete File', 'DELETE', '/files/{id}', 'Delete a file',
+(1, 'Delete File', 'DELETE', '/files/{id}', 'Delete a file',
  JSON_OBJECT('id', JSON_OBJECT('type', 'string', 'required', true)),
  JSON_OBJECT('message', 'string'));
