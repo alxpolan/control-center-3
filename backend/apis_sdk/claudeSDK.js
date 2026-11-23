@@ -41,6 +41,21 @@ class ClaudeAPI {
     return this._post('/messages/count_tokens', body);
   }
 
+  // Turns free text into a typed object: describe the shape in plain English
+  // (e.g. "{provider: string, date: YYYY-MM-DD, amount: number}") and get back
+  // a parsed JS value. Throws if the model doesn't return valid JSON.
+  async extractJSON(text, schemaDescription, options = {}) {
+    const prompt = `Extract structured data from the text below and return ONLY a single JSON value matching this shape — no markdown, no code fences, no commentary, just the JSON:\n\n${schemaDescription}\n\nText:\n"""\n${text}\n"""`;
+    const response = await this.generate(prompt, { max_tokens: 1024, ...options });
+    const raw = (response.content || []).map((b) => b.text || '').join('').trim();
+    const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+    try {
+      return JSON.parse(cleaned);
+    } catch (e) {
+      throw new Error(`Claude extractJSON: model did not return valid JSON: ${cleaned.slice(0, 200)}`);
+    }
+  }
+
   _messages(input) {
     if (typeof input === 'string') {
       return [{ role: 'user', content: input }];
