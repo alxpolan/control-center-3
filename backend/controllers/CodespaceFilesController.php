@@ -15,13 +15,13 @@ class CodespaceFilesController
             mkdir($dataDir, 0755, true);
         }
 
-        return [$dataDir, $project, $codespace];
+        return [$dataDir, $project, $codespace, $userID];
     }
 
     public function handleGet(Request $request, Response $response): void
     {
         try {
-            [$projectPath] = $this->resolve($request);
+            [$projectPath, $project, , $userID] = $this->resolve($request);
             $action = $request->input('action', '');
 
             switch ($action) {
@@ -29,7 +29,7 @@ class CodespaceFilesController
                     $response->json($this->listFiles($projectPath));
                     break;
                 case 'read':
-                    $response->json($this->readProjectFile($projectPath, $request->input('file', '')));
+                    $response->json($this->readProjectFile($projectPath, $request->input('file', ''), $userID, $project));
                     break;
                 default:
                     $response->error('Invalid action', 400);
@@ -119,9 +119,16 @@ class CodespaceFilesController
         return $files;
     }
 
-    private function readProjectFile($projectPath, $file): array
+    private function readProjectFile($projectPath, $file, $userID = null, $project = null): array
     {
         $filePath = $projectPath . '/' . $file;
+
+        // .monaco_apis (subscribed API SDKs, e.g. databaseSDK.js) is copied into the
+        // deploy build from a project-level directory, not the codespace's own data
+        // dir, so it's otherwise invisible to codespace_read_file — fall back to it.
+        if ((!file_exists($filePath) || !is_file($filePath)) && $userID && $project && strpos($file, '.monaco_apis/') === 0) {
+            $filePath = __DIR__ . '/../data/projects/' . $userID . '/' . $project . '/' . $file;
+        }
 
         if (!file_exists($filePath) || !is_file($filePath)) {
             throw new Exception('File not found');

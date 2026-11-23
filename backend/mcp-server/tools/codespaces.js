@@ -498,6 +498,9 @@ async function createFile(args, context) {
 }
 
 async function updateFile(args, context) {
+  if (typeof args.content !== 'string') {
+    return formatError('content is required and must be a string. codespace_update_file replaces the ENTIRE file — there is no old_string/new_string find-and-replace; always pass the full new file content.');
+  }
   try {
     await cmsRequest(fileApi(args), {
       method: 'PUT',
