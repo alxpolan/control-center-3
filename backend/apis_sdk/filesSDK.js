@@ -38,7 +38,7 @@ class FilesAPI {
       headers: this.getHeaders()
     });
     const data = await this.handleResponse(response);
-    return data.downloadUrl;
+    return data.data.downloadUrl;
   }
 
   async getZipUrl(folder) {
@@ -46,7 +46,7 @@ class FilesAPI {
       headers: this.getHeaders()
     });
     const data = await this.handleResponse(response);
-    return data.url;
+    return data.data.url;
   }
 
   getHeaders() {
