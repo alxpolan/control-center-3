@@ -24,7 +24,9 @@ class FilesAPI extends BaseAPI {
 
         switch ($method) {
             case 'GET':
-                if (isset($pathParts[4]) && $pathParts[4] === 'download-url') {
+                if (isset($pathParts[3]) && $pathParts[3] === 'zip') {
+                    $this->zipFolder();
+                } elseif (isset($pathParts[4]) && $pathParts[4] === 'download-url') {
                     $this->getDownloadUrl($pathParts[3]);
                 } else {
                     $this->listFiles();
@@ -139,7 +141,7 @@ class FilesAPI extends BaseAPI {
         if (is_dir($searchDir)) {
             $items = scandir($searchDir);
             foreach ($items as $item) {
-                if ($item === '.' || $item === '..' || $item === '.files_meta.json') continue;
+                if ($item === '.' || $item === '..' || $item === '.files_meta.json' || $item === '.zips') continue;
 
                 $fullPath = $searchDir . $item;
                 $isDir = is_dir($fullPath);
@@ -178,6 +180,52 @@ class FilesAPI extends BaseAPI {
         } else {
             $this->sendError('File not found', 404);
         }
+    }
+
+    private function zipFolder() {
+        $folder = $this->sanitizeFolder($_GET['folder'] ?? '');
+        if ($folder === '') {
+            $this->sendError('folder is required', 400);
+        }
+
+        $sourceDir = $this->uploadDir . $folder . '/';
+        if (!is_dir($sourceDir)) {
+            $this->sendError('Folder not found', 404);
+        }
+
+        $zipDir = $this->uploadDir . '.zips/';
+        if (!is_dir($zipDir)) {
+            mkdir($zipDir, 0755, true);
+        }
+
+        $zipName = str_replace('/', '_', $folder) . '.zip';
+        $zipPath = $zipDir . $zipName;
+
+        $zip = new ZipArchive();
+        if ($zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+            $this->sendError('Failed to create zip', 500);
+        }
+
+        $count = 0;
+        foreach (scandir($sourceDir) as $item) {
+            if ($item === '.' || $item === '..' || $item === '.files_meta.json') continue;
+            $fullPath = $sourceDir . $item;
+            if (is_file($fullPath)) {
+                $zip->addFile($fullPath, $item);
+                $count++;
+            }
+        }
+        $zip->close();
+
+        if ($count === 0) {
+            unlink($zipPath);
+            $this->sendError('Folder is empty', 400);
+        }
+
+        $this->sendSuccess([
+            'url' => $this->getFileUrl('.zips/' . $zipName),
+            'fileCount' => $count
+        ]);
     }
 
     private function getDownloadUrl($fileId) {

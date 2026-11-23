@@ -41,6 +41,14 @@ class FilesAPI {
     return data.downloadUrl;
   }
 
+  async getZipUrl(folder) {
+    const response = await fetch(`${this.baseUrl}/zip?folder=${encodeURIComponent(folder)}`, {
+      headers: this.getHeaders()
+    });
+    const data = await this.handleResponse(response);
+    return data.url;
+  }
+
   getHeaders() {
     const headers = { 'Content-Type': 'application/json' };
     if (this.apiKey) headers['Authorization'] = `Bearer ${this.apiKey}`;
