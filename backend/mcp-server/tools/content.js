@@ -41,7 +41,7 @@ export const contentTools = [
               type: {
                 type: 'string',
                 enum: ['text', 'email', 'number', 'textarea', 'select', 'checkbox', 'date', 'image', 'relation'],
-                description: '"image" stores an uploaded file\'s path (any file type, not just images) and renders as a file/image upload field with preview. "relation" stores the real id of a row in another table (a many-to-one foreign key, enforced with ON DELETE SET NULL) — requires relatedTable and relatedDisplayField. content_table_submissions and the Tables UI resolve a relation field to its display text automatically; the generic runtime "database" API (databaseSDK.js, used from inside a deployed codespace) does NOT — it always returns the raw id, so resolve it yourself there if you need the label.'
+                description: '"image" stores an uploaded file\'s path (any file type, not just images) and renders as a file/image upload field with preview. "relation" stores the real id of a row in another table (a many-to-one foreign key, enforced with ON DELETE SET NULL) — requires relatedTable and relatedDisplayField. content_table_submissions, the Tables UI, and the runtime "database" API (databaseSDK.js) all resolve a relation field to its display text automatically, returned alongside the raw id as "<field>_label".'
               },
               label: { type: 'string' },
               required: { type: 'boolean' },

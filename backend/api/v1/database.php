@@ -6,7 +6,9 @@ class DatabaseAPI extends BaseAPI
 {
     private $allowedTables = [];
     private $projectName = '';
+    private $projectLink = '';
     private $columnCache = [];
+    private $relationMapCache = [];
 
     public function handleRequest()
     {
@@ -61,6 +63,7 @@ class DatabaseAPI extends BaseAPI
             $this->sendError('Project not found', 404);
         }
         $projectLink = fetch_assoc($projectRow)['link'];
+        $this->projectLink = $projectLink;
         $this->projectName = $this->normalizeName($projectLink);
 
         $link = escape_string($projectLink);
@@ -113,6 +116,44 @@ class DatabaseAPI extends BaseAPI
         return $columns;
     }
 
+    // Relation fields (Tables field type "relation") resolved to the related table/display
+    // column, same semantics as TablesController::getRelationMap — kept in sync with it.
+    private function loadRelationMap($fullTableName)
+    {
+        if (isset($this->relationMapCache[$fullTableName])) {
+            return $this->relationMapCache[$fullTableName];
+        }
+
+        $map = [];
+        $link = escape_string($this->projectLink);
+        $rows = query("SELECT table_name, table_json FROM table_settings WHERE project = '$link'");
+        if ($rows) {
+            while ($row = fetch_assoc($rows)) {
+                $candidate = $this->projectName . '_' . $this->normalizeName($row['table_name']);
+                if ($candidate !== $fullTableName) {
+                    continue;
+                }
+                $data = json_decode($row['table_json'], true);
+                if ($data && isset($data['inputs'])) {
+                    foreach ($data['inputs'] as $input) {
+                        if (($input['type'] ?? '') !== 'relation' || empty($input['relatedTable']) || empty($input['relatedDisplayField'])) {
+                            continue;
+                        }
+                        $fieldName = $this->sanitizeField(strtolower($input['name']));
+                        $map[$fieldName] = [
+                            'relatedTable' => $this->projectName . '_' . $this->normalizeName($input['relatedTable']),
+                            'relatedDisplayField' => $this->sanitizeField($input['relatedDisplayField']),
+                        ];
+                    }
+                }
+                break;
+            }
+        }
+
+        $this->relationMapCache[$fullTableName] = $map;
+        return $map;
+    }
+
     private function assertColumn($field, $columns)
     {
         if (!in_array($field, $columns, true)) {
@@ -163,15 +204,16 @@ class DatabaseAPI extends BaseAPI
         return is_array($data) ? $data : [];
     }
 
-    private function buildWhere($where, $columns, &$params)
+    private function buildWhere($where, $columns, &$params, $alias = '')
     {
         if (empty($where) || !is_array($where)) {
             return '';
         }
 
+        $prefix = $alias ? "`$alias`." : '';
         $parts = [];
         foreach ($where as $field => $spec) {
-            $col = '`' . $this->resolveColumn($field, $columns) . '`';
+            $col = $prefix . '`' . $this->resolveColumn($field, $columns) . '`';
 
             if (is_array($spec) && $this->isList($spec)) {
                 if (empty($spec)) {
@@ -266,24 +308,26 @@ class DatabaseAPI extends BaseAPI
         }
     }
 
-    private function buildSelect($options, $columns)
+    private function buildSelect($options, $columns, $alias = '')
     {
+        $prefix = $alias ? "`$alias`." : '';
         if (empty($options['select']) || !is_array($options['select'])) {
-            return '*';
+            return $prefix . '*';
         }
         $parts = [];
         foreach ($options['select'] as $field) {
-            $parts[] = '`' . $this->resolveColumn($field, $columns) . '`';
+            $parts[] = $prefix . '`' . $this->resolveColumn($field, $columns) . '`';
         }
-        return $parts ? implode(', ', $parts) : '*';
+        return $parts ? implode(', ', $parts) : $prefix . '*';
     }
 
-    private function buildOrder($options, $columns)
+    private function buildOrder($options, $columns, $alias = '')
     {
         if (empty($options['orderBy'])) {
             return '';
         }
 
+        $prefix = $alias ? "`$alias`." : '';
         $items = is_array($options['orderBy']) ? $options['orderBy'] : [$options['orderBy']];
         $parts = [];
         foreach ($items as $item) {
@@ -296,7 +340,7 @@ class DatabaseAPI extends BaseAPI
                 }
             }
             $field = $this->resolveColumn(trim($field), $columns);
-            $parts[] = "`$field` $direction";
+            $parts[] = "$prefix`$field` $direction";
         }
 
         if (count($parts) === 1 && isset($options['direction']) && strtoupper($options['direction']) === 'DESC' && strpos($parts[0], ' DESC') === false) {
@@ -399,14 +443,29 @@ class DatabaseAPI extends BaseAPI
 
         $fullTableName = $this->resolveTable($requested);
         $columns = $this->getColumns($fullTableName);
+        $relations = $this->loadRelationMap($fullTableName);
 
         $where = $data['where'] ?? ($data['conditions'] ?? []);
         $options = $data['options'] ?? [];
+        $alias = 't';
 
         $params = [];
-        $sql = 'SELECT ' . $this->buildSelect($options, $columns) . " FROM `$fullTableName`";
-        $sql .= $this->buildWhere($where, $columns, $params);
-        $sql .= $this->buildOrder($options, $columns);
+        $selectSql = $this->buildSelect($options, $columns, $alias);
+        $joinSql = '';
+        $i = 0;
+        foreach ($relations as $field => $rel) {
+            if (!in_array($field, $columns, true)) {
+                continue;
+            }
+            $relAlias = "rel_$i";
+            $joinSql .= " LEFT JOIN `{$rel['relatedTable']}` AS `$relAlias` ON `$alias`.`$field` = `$relAlias`.`id`";
+            $selectSql .= ", `$relAlias`.`{$rel['relatedDisplayField']}` AS `{$field}_label`";
+            $i++;
+        }
+
+        $sql = "SELECT $selectSql FROM `$fullTableName` AS `$alias`$joinSql";
+        $sql .= $this->buildWhere($where, $columns, $params, $alias);
+        $sql .= $this->buildOrder($options, $columns, $alias);
         $sql .= $this->buildLimit($options);
 
         $records = $this->fetchAll($sql, $params);
