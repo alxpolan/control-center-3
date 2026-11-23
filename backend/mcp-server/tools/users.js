@@ -152,6 +152,60 @@ export const userTools = [
       },
       required: ['bookmarkId']
     }
+  },
+  {
+    name: 'app_user_list',
+    description: "List a project's end users (accounts signed up through that project's own App Auth, not Fringelo platform users)",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: {
+          type: 'string',
+          description: 'Project link/slug'
+        }
+      },
+      required: ['project']
+    }
+  },
+  {
+    name: 'app_user_set_role',
+    description: "Set the role of one of a project's end users",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: {
+          type: 'string',
+          description: 'Project link/slug'
+        },
+        userId: {
+          type: 'string',
+          description: 'App user ID'
+        },
+        role: {
+          type: 'string',
+          description: 'New role for this end user'
+        }
+      },
+      required: ['project', 'userId', 'role']
+    }
+  },
+  {
+    name: 'app_user_delete',
+    description: "Delete one of a project's end users",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: {
+          type: 'string',
+          description: 'Project link/slug'
+        },
+        userId: {
+          type: 'string',
+          description: 'App user ID'
+        }
+      },
+      required: ['project', 'userId']
+    }
   }
 ];
 
@@ -186,6 +240,15 @@ export async function handleUserTool(toolName, args, context) {
 
     case 'user_delete_bookmark':
       return await deleteBookmark(args, context);
+
+    case 'app_user_list':
+      return await listAppUsers(args, context);
+
+    case 'app_user_set_role':
+      return await setAppUserRole(args, context);
+
+    case 'app_user_delete':
+      return await deleteAppUser(args, context);
 
     default:
       return formatError(`Unknown user tool: ${toolName}`);
@@ -361,6 +424,67 @@ async function deleteBookmark(args, context) {
     return formatResponse({
       success: true,
       message: 'Bookmark deleted'
+    });
+  } catch (error) {
+    return formatError(error.message);
+  }
+}
+
+async function listAppUsers(args, context) {
+  try {
+    const data = await cmsRequest(`v2/app-auth?project=${encodeURIComponent(args.project)}`, {
+      method: 'GET'
+    }, context);
+
+    if (data && data.success === false) {
+      return formatError(data.error || 'Failed to list app users');
+    }
+
+    return formatResponse({
+      success: true,
+      users: data.users || []
+    });
+  } catch (error) {
+    return formatError(error.message);
+  }
+}
+
+async function setAppUserRole(args, context) {
+  try {
+    const data = await cmsRequest('v2/app-auth/role', {
+      body: {
+        project: args.project,
+        user_id: args.userId,
+        role: args.role
+      }
+    }, context);
+
+    if (data && data.success === false) {
+      return formatError(data.error || 'Failed to set app user role');
+    }
+
+    return formatResponse({
+      success: true,
+      message: data.message || 'Role updated'
+    });
+  } catch (error) {
+    return formatError(error.message);
+  }
+}
+
+async function deleteAppUser(args, context) {
+  try {
+    const data = await cmsRequest(`v2/app-auth?project=${encodeURIComponent(args.project)}&user_id=${encodeURIComponent(args.userId)}`, {
+      method: 'DELETE'
+    }, context);
+
+    if (data && data.success === false) {
+      return formatError(data.error || 'Failed to delete app user');
+    }
+
+    return formatResponse({
+      success: true,
+      message: data.message || 'App user deleted'
     });
   } catch (error) {
     return formatError(error.message);

@@ -75,6 +75,7 @@ function routeTool(name, args, context) {
   if (name.startsWith('file_')) return handleFileTool(name, args, context);
   if (name.startsWith('codespace_')) return handleCodespaceTool(name, args, context);
   if (name.startsWith('user_')) return handleUserTool(name, args, context);
+  if (name.startsWith('app_user_')) return handleUserTool(name, args, context);
   if (name.startsWith('domain_')) return handleDomainTool(name, args, context);
   return Promise.resolve({
     content: [{ type: 'text', text: `Unknown tool: ${name}` }],

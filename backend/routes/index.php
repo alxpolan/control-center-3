@@ -30,3 +30,4 @@ require_once __DIR__ . '/deploy-logs.routes.php';
 require_once __DIR__ . '/secure-file.routes.php';
 require_once __DIR__ . '/runtime-logs.routes.php';
 require_once __DIR__ . '/gateway-providers.routes.php';
+require_once __DIR__ . '/app-auth.routes.php';
