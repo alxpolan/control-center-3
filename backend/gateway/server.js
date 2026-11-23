@@ -212,18 +212,29 @@ const server = http.createServer(async (req, res) => {
   const qs = query.toString();
   const targetPath = (up.basePath || '') + (rest ? '/' + rest : '') + (qs ? '?' + qs : '') || '/';
 
+  // Buffered, not piped: Node's http client silently drops a piped/chunked
+  // body on outgoing DELETE requests (verified — PUT/POST are unaffected),
+  // so the body is collected here and sent with an explicit Content-Length.
   const client = up.tls ? https : http;
-  const preq = client.request({ host: up.host, port: up.port, method: req.method, path: targetPath, headers }, (pres) => {
-    res.writeHead(pres.statusCode, pres.headers);
-    pres.pipe(res);
-    pres.on('end', () => logCall(sub, req.method, url.pathname, pres.statusCode, Date.now() - start, ip));
+  const chunks = [];
+  req.on('data', (c) => chunks.push(c));
+  req.on('end', () => {
+    const body = Buffer.concat(chunks);
+    if (body.length) headers['content-length'] = String(body.length);
+    else delete headers['content-length'];
+
+    const preq = client.request({ host: up.host, port: up.port, method: req.method, path: targetPath, headers }, (pres) => {
+      res.writeHead(pres.statusCode, pres.headers);
+      pres.pipe(res);
+      pres.on('end', () => logCall(sub, req.method, url.pathname, pres.statusCode, Date.now() - start, ip));
+    });
+    preq.setTimeout(30000, () => { preq.destroy(); });
+    preq.on('error', () => {
+      logCall(sub, req.method, url.pathname, 502, Date.now() - start, ip);
+      if (!res.headersSent) end(res, 502, { error: 'upstream unavailable' });
+    });
+    preq.end(body);
   });
-  preq.setTimeout(30000, () => { preq.destroy(); });
-  preq.on('error', () => {
-    logCall(sub, req.method, url.pathname, 502, Date.now() - start, ip);
-    if (!res.headersSent) end(res, 502, { error: 'upstream unavailable' });
-  });
-  req.pipe(preq);
 });
 
 server.listen(PORT, '127.0.0.1', () => console.log('fringelo gateway listening on 127.0.0.1:' + PORT));
