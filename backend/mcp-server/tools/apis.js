@@ -343,6 +343,10 @@ async function getSdkDocs(args, context) {
       note += " To store a file/image in a database field: upload it with FilesAPI.upload(file, folder) first, then save the returned result.data.id (a short path string like 'photos/<uuid>.jpg') as the field value with DatabaseAPI.insert(). Never store raw file bytes or a base64 data URI directly in a database field — text/varchar columns are size-limited and this will error on anything but tiny files. Activate both the 'files' and 'database' APIs for the codespace to use this pattern.";
     }
 
+    if (api.slug === 'mcp') {
+      note += " Use this to build an MCP server: never implement the MCP protocol, OAuth or a login yourself. Give the user the URL https://<codespace host>/mcp after the deploy; they sign in with their Fringelo account and must be a member of the project. Use auth 'none' only when the user explicitly wants a public server.";
+    }
+
     return formatResponse({
       success: true,
       slug: api.slug,
