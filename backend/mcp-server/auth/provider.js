@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 
 const AUTH_CODE_TTL_MS = 5 * 60 * 1000;
 const LOGIN_SESSION_TTL_MS = 15 * 60 * 1000;
@@ -163,9 +164,12 @@ export class FringeloOAuthProvider {
       },
     });
 
-    const data = await response.json().catch(() => ({}));
+    const data = await response.json().catch(() => null);
+    if (!response.ok || typeof data?.valid !== 'boolean') {
+      throw new Error(`Token verification unavailable (HTTP ${response.status}).`);
+    }
     if (!data.valid || !data.user) {
-      throw new Error('Invalid or expired token.');
+      throw new InvalidTokenError('Invalid or expired token.');
     }
 
     const payload = decodeJwtPayload(token);
