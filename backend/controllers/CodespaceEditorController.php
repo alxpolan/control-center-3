@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/../helpers/codespace_files.php';
+
 class CodespaceEditorController
 {
     private function codespacePath(Request $request): array
@@ -49,7 +51,7 @@ class CodespaceEditorController
 
     private function loadFile(Response $response, $codespacePath, $filename): void
     {
-        $path = $codespacePath . '/' . ltrim($filename, '/');
+        $path = CodespaceFiles::resolve($codespacePath, $filename);
 
         if (!file_exists($path)) {
             $response->json(['success' => false, 'error' => 'File not found']);
@@ -61,7 +63,7 @@ class CodespaceEditorController
 
     private function saveFile(Response $response, $codespacePath, $filename, $content): void
     {
-        $path = $codespacePath . '/' . ltrim($filename, '/');
+        $path = CodespaceFiles::resolve($codespacePath, $filename);
 
         $dir = dirname($path);
         if (!is_dir($dir)) {
@@ -122,7 +124,7 @@ class CodespaceEditorController
 
     private function createFile(Response $response, $codespacePath, $filename, $content): void
     {
-        $path = $codespacePath . '/' . ltrim($filename, '/');
+        $path = CodespaceFiles::resolve($codespacePath, $filename);
 
         if (file_exists($path)) {
             $response->json(['success' => false, 'error' => 'File already exists']);
@@ -144,7 +146,7 @@ class CodespaceEditorController
 
     private function deleteFile(Response $response, $codespacePath, $filename): void
     {
-        $path = $codespacePath . '/' . ltrim($filename, '/');
+        $path = CodespaceFiles::resolve($codespacePath, $filename);
 
         if (!file_exists($path)) {
             $response->json(['success' => false, 'error' => 'File not found']);

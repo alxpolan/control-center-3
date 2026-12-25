@@ -58,13 +58,14 @@ Core concepts:
 Recommended workflow to build a backend (e.g. "program me a calorie counter backend"):
 1. project_create(name) -> note the returned link/slug. This creates ONLY the project, no codespace.
 2. codespace_create(project, name, template:"node") -> ALWAYS do this before writing any file, and note the returned slug. Skipping this step and calling codespace_create_file directly will be rejected.
-3. Write code with codespace_create_file / codespace_update_file, passing the slug from step 2 as "codespace". For a Node backend include a package.json with a start script and an HTTP server listening on the PORT env var.
+3. Write the code as local files, then call codespace_upload_url(project, codespace, deploy:true) and run the command it returns: it uploads the whole folder at once, commits, pushes and deploys. Images, fonts and videos work too. Use codespace_create_file / codespace_update_file only for a small text edit, or if you cannot run shell commands. For a Node backend include a package.json with a start script and an HTTP server listening on the PORT env var.
 4. Persist data with content_table_create (e.g. a "calorie_entries" collection with fields date/food/calories) and read/write it via content_table_submit / content_table_submissions — or from inside the codespace via the gateway.
-5. Deploy with codespace_deploy -> returns the live URL https://cs-<id>.apps.fringelo.com. Poll codespace_list_deployments for READY/ERROR.
+5. If the upload did not already deploy, use codespace_deploy -> returns the live URL https://cs-<id>.apps.fringelo.com. Poll codespace_list_deployments for READY/ERROR.
 6. Optional: codespace_publish_as_api to expose it at https://gw.fringelo.com/<slug>; domain_codespace_connect / connect a custom domain.
 
 Notes:
-- git commit/push versions code but does NOT deploy; always call codespace_deploy to go live.
+- git commit/push versions code but does NOT deploy; call codespace_deploy, or upload with deploy:true, to go live.
+- Static sites: add a 404.html for unknown addresses. A site with a single HTML page, or built with Vite, CRA or Angular, falls back to index.html unless it has a 404.html.
 - A codespace must exist before writing files; if a file tool reports the codespace does not exist, call codespace_create first (do not retry the write with a guessed slug).
 - Env vars (e.g. OPENAI_MODEL) need no code change: codespace_env_list/set/delete manage them, and the next codespace_deploy applies them.
 - Logs: codespace_runtime_logs = live app stdout/stderr; codespace_build_logs (same as the deployment inspectorUrl) = build output only.`;

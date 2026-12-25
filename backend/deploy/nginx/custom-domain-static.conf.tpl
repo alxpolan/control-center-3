@@ -15,6 +15,7 @@ server {
 
     root /var/www/deploys/__SLUG__/current;
     index index.html;
+    error_page 404 /404.html;
 
     add_header X-Content-Type-Options nosniff always;
 
@@ -23,6 +24,6 @@ server {
     }
 
     location / {
-        try_files $uri $uri/ /index.html;
+        try_files $uri $uri/ /.fringelo-spa.html =404;
     }
 }

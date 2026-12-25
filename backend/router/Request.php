@@ -59,6 +59,10 @@ class Request
 
         $contentType = $_SERVER['CONTENT_TYPE'] ?? '';
 
+        if (strpos($contentType, 'application/gzip') === 0) {
+            return [];
+        }
+
         if (strpos($contentType, 'application/json') !== false) {
             $raw = file_get_contents('php://input');
             $decoded = json_decode($raw, true);

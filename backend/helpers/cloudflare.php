@@ -1,4 +1,12 @@
 <?php
+
+if (!defined('CLOUDFLARE_APPS_TARGET')) {
+    define('CLOUDFLARE_APPS_TARGET', 'apps.fringelo.com');
+}
+if (!defined('CLOUDFLARE_SERVER_IP')) {
+    define('CLOUDFLARE_SERVER_IP', '144.21.36.217');
+}
+
 class CloudflareHelper
 {
     private $zone_id;
@@ -167,22 +175,6 @@ class CloudflareHelper
         return $this->request("/dns_records$query", 'GET');
     }
 
-    public function deleteRecordByDomain(string $domain, ?string $type = null): array
-    {
-        $findResult = $this->findRecords($domain, $type);
-
-        if (!$findResult['success']) {
-            return $findResult;
-        }
-
-        if (empty($findResult['data'])) {
-            return ['success' => false, 'message' => "Domain $domain nicht in Cloudflare Zone gefunden"];
-        }
-
-        $recordId = $findResult['data'][0]['id'];
-        return $this->deleteRecord($recordId);
-    }
-
     public function updateRecord(string $recordId, array $data): array
     {
         if (empty($recordId)) {
@@ -230,17 +222,46 @@ function cloudflare_deleteRecord(string $recordId, ?string $zoneId = null): arra
     return $cf->deleteRecord($recordId);
 }
 
-function cloudflare_deleteRecordByDomain(string $domain, ?string $type = null): array
+function cloudflare_connectDomain(string $domain): array
 {
-    $cf = new CloudflareHelper();
-    $zoneId = $cf->findZoneIdForDomain($domain);
-
-    if (!$zoneId) {
-        return ['success' => false, 'message' => "Keine passende Cloudflare Zone für Domain {$domain} gefunden"];
+    $found = cloudflare_findRecords($domain);
+    if (!$found['success']) {
+        return $found;
     }
 
-    $cf = new CloudflareHelper($zoneId);
-    return $cf->deleteRecordByDomain($domain, $type);
+    $records = array_filter($found['data'] ?? [], fn($record) => in_array($record['type'], ['A', 'AAAA', 'CNAME'], true));
+    if (empty($records)) {
+        $created = cloudflare_createCNAMERecord($domain, CLOUDFLARE_APPS_TARGET, false);
+        return $created + ['created' => $created['success']];
+    }
+
+    foreach ($records as $record) {
+        if (!in_array($record['content'], [CLOUDFLARE_APPS_TARGET, CLOUDFLARE_SERVER_IP], true)) {
+            return [
+                'success' => false,
+                'message' => "{$domain} zeigt bereits auf {$record['content']} ({$record['type']}). Entferne oder ändere diesen DNS-Eintrag zuerst."
+            ];
+        }
+    }
+
+    return ['success' => true, 'created' => false];
+}
+
+function cloudflare_releaseDomain(string $domain): array
+{
+    $found = cloudflare_findRecords($domain, 'CNAME');
+    if (!$found['success']) {
+        return $found;
+    }
+
+    $zoneId = (new CloudflareHelper())->findZoneIdForDomain($domain);
+    foreach ($found['data'] ?? [] as $record) {
+        if ($record['name'] === $domain && $record['content'] === CLOUDFLARE_APPS_TARGET) {
+            return cloudflare_deleteRecord($record['id'], $zoneId);
+        }
+    }
+
+    return ['success' => true, 'message' => 'Kein von Fringelo angelegter DNS-Eintrag vorhanden'];
 }
 
 function cloudflare_findRecords(string $domain, ?string $type = null): array

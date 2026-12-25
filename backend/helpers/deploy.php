@@ -160,6 +160,26 @@ class DeployHelper
         return mysqli_insert_id($GLOBALS['con']);
     }
 
+    public static function deploy_queue($codespaceId)
+    {
+        $id = (int) $codespaceId;
+        $commit = trim((string) shell_exec('git --git-dir=' . escapeshellarg(deploy_bare_repo($id)) . ' rev-parse HEAD 2>/dev/null'));
+        if (!preg_match('/^[0-9a-f]{40}$/', $commit)) {
+            return null;
+        }
+
+        $config = deploy_get_config($id);
+        $deploymentId = deploy_create($id, $commit, $config['runtime'] ?? 'static');
+
+        return [
+            'uid' => (string) $deploymentId,
+            'url' => deploy_host($id),
+            'readyState' => 'QUEUED',
+            'created' => time() * 1000,
+            'inspectorUrl' => 'https://api.fringelo.com/v2/deploy-logs?deployment=' . $deploymentId . '&sig=' . deploy_log_sig($deploymentId)
+        ];
+    }
+
     public static function deploy_set_status($deploymentId, $status, $extra = [])
     {
         $id = (int) $deploymentId;
@@ -357,6 +377,11 @@ function deploy_save_config($codespaceId, $cfg)
 function deploy_create($codespaceId, $commitSha, $runtime)
 {
     return DeployHelper::deploy_create($codespaceId, $commitSha, $runtime);
+}
+
+function deploy_queue($codespaceId)
+{
+    return DeployHelper::deploy_queue($codespaceId);
 }
 
 function deploy_set_status($deploymentId, $status, $extra = [])

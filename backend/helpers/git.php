@@ -24,7 +24,7 @@ class GitHelper
         return GIT_BARE_ROOT . '/cs-' . (int) $codespaceId . '.git';
     }
 
-    public static function git_ensureRepo($projectPath, $codespaceId)
+    public static function git_ensureRepo($projectPath, $codespaceId, $message = 'Initial commit'): bool
     {
         if (!is_dir($projectPath)) {
             mkdir($projectPath, 0755, true);
@@ -41,8 +41,9 @@ class GitHelper
             git_exec($projectPath, ['init', '-b', 'main']);
             git_exec($projectPath, ['remote', 'add', 'origin', $barePath]);
             git_exec($projectPath, ['add', '-A']);
-            git_exec($projectPath, ['commit', '-m', 'Initial commit', '--allow-empty']);
+            git_exec($projectPath, ['commit', '-m', $message, '--allow-empty']);
             git_exec($projectPath, ['push', '-u', 'origin', 'main']);
+            return true;
         } else {
             list($rc, $ru) = git_exec($projectPath, ['remote', 'get-url', 'origin']);
 
@@ -53,7 +54,7 @@ class GitHelper
             }
         }
 
-        return $barePath;
+        return false;
     }
 
     public static function git_remoteHasBranch($projectPath, $branch = 'main')
@@ -73,9 +74,9 @@ function git_barePath($codespaceId)
     return GitHelper::git_barePath($codespaceId);
 }
 
-function git_ensureRepo($projectPath, $codespaceId)
+function git_ensureRepo($projectPath, $codespaceId, $message = 'Initial commit'): bool
 {
-    return GitHelper::git_ensureRepo($projectPath, $codespaceId);
+    return GitHelper::git_ensureRepo($projectPath, $codespaceId, $message);
 }
 
 function git_remoteHasBranch($projectPath, $branch = 'main')

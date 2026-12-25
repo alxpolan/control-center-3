@@ -273,6 +273,21 @@ function build_deployment($dep)
     prune_releases($codespaceId, $deploymentId);
 }
 
+function prepare_static_release($releaseDir, $framework)
+{
+    $fallback = $releaseDir . '/.fringelo-spa.html';
+    sh('rm -rf ' . escapeshellarg($fallback));
+
+    if (!file_exists($releaseDir . '/index.html') || file_exists($releaseDir . '/404.html')) {
+        return;
+    }
+
+    list(, $pages) = sh('find ' . escapeshellarg($releaseDir) . " -name node_modules -prune -o -type f -name '*.html' -print | head -2 | wc -l");
+    if (in_array($framework, ['vite', 'cra', 'angular'], true) || (int) $pages === 1) {
+        symlink('index.html', $fallback);
+    }
+}
+
 function flip_current($codespaceId, $releaseDir)
 {
     $current = deploy_current_link($codespaceId);
@@ -298,6 +313,7 @@ function activate_release($codespaceId, $deploymentId, $releaseDir, $runtime, $c
             'build_log' => $logFile,
         ]);
     } else {
+        prepare_static_release($releaseDir, $cfg['framework']);
         flip_current($codespaceId, $releaseDir);
         stop_node_runtime($slug);
         deploy_set_status($deploymentId, 'ready', [
@@ -408,7 +424,7 @@ function issue_domain_certificate($domain, $logFile)
         . ' --dns-cloudflare-propagation-seconds 30'
         . ' -d ' . escapeshellarg($domain)
         . ' --cert-name ' . escapeshellarg($domain)
-        . ' --non-interactive --agree-tos -m ' . escapeshellarg(WORKER_CERTBOT_EMAIL);
+        . ' --keep-until-expiring --non-interactive --agree-tos -m ' . escapeshellarg(WORKER_CERTBOT_EMAIL);
 
     list($code, $out) = sh($cmd, $logFile);
     if ($code !== 0) {
@@ -479,14 +495,24 @@ function teardown_custom_domain($row)
     $id = (int) $row['id'];
     $domain = $row['domain'];
 
+    $reconnected = query("SELECT id FROM codespace_domains WHERE domain='" . escape_string($domain) . "' LIMIT 1");
+    if ($reconnected && mysqli_num_rows($reconnected) > 0) {
+        query("DELETE FROM codespace_domain_teardowns WHERE id='$id'");
+        wlog("domain teardown $id ($domain): skipped, domain is connected again");
+        return;
+    }
+
     $conf = domain_conf_path($domain);
     if (file_exists($conf)) {
         @unlink($conf);
         sh('nginx -t && systemctl reload nginx');
     }
 
-    sh('certbot delete --cert-name ' . escapeshellarg($domain) . ' --non-interactive');
-    cloudflare_deleteRecordByDomain($domain);
+    list($unused) = sh('grep -RlF ' . escapeshellarg('/etc/letsencrypt/live/' . $domain . '/') . ' ' . escapeshellarg(WORKER_NGINX_DIR . '/'));
+    if ($unused === 1) {
+        sh('certbot delete --cert-name ' . escapeshellarg($domain) . ' --non-interactive');
+    }
+    cloudflare_releaseDomain($domain);
 
     query("DELETE FROM codespace_domain_teardowns WHERE id='$id'");
     wlog("domain teardown $id ($domain): done");

@@ -63,21 +63,21 @@ class CodespaceDomainsController
             return;
         }
 
-        $this->queueTeardownForExisting($codespaceId);
-
-        $insert = query("INSERT INTO codespace_domains (codespace_id, domain, is_main, user_id, status) VALUES ('$codespaceId', '$full_domain', " . ($is_main ? 1 : 0) . ", '$userID', 'pending')");
-
-        if (!$insert) {
-            $response->error('Fehler beim Speichern der Domain', 500);
+        $cloudflareResult = cloudflare_connectDomain($full_domain);
+        if (!$cloudflareResult['success']) {
+            $response->error('Cloudflare: ' . ($cloudflareResult['message'] ?? 'Cloudflare API Fehler'), 502);
             return;
         }
 
-        $cnameTarget = 'apps.fringelo.com';
-        $cloudflareResult = cloudflare_createCNAMERecord($full_domain, $cnameTarget, false);
+        $this->releaseExisting($codespaceId);
 
-        if (!$cloudflareResult['success']) {
-            query("DELETE FROM codespace_domains WHERE codespace_id='$codespaceId'");
-            $response->error('Cloudflare: ' . ($cloudflareResult['message'] ?? 'Cloudflare API Fehler'), 502);
+        $insert = query("INSERT INTO codespace_domains (codespace_id, domain, is_main, user_id, status) VALUES ('$codespaceId', '$full_domain', '$is_main', '$userID', 'pending')");
+
+        if (!$insert) {
+            if ($cloudflareResult['created']) {
+                cloudflare_releaseDomain($full_domain);
+            }
+            $response->error('Fehler beim Speichern der Domain', 500);
             return;
         }
 
@@ -96,23 +96,23 @@ class CodespaceDomainsController
         if (!$codespace) return;
 
         $codespaceId = (int) $codespace['id'];
-        $this->queueTeardownForExisting($codespaceId);
-        $delete = query("DELETE FROM codespace_domains WHERE codespace_id='$codespaceId'");
 
-        if ($delete) {
+        if ($this->releaseExisting($codespaceId)) {
             $response->json(['success' => true]);
         } else {
             $response->error('Failed to disconnect domain', 500);
         }
     }
 
-    private function queueTeardownForExisting(int $codespaceId): void
+    private function releaseExisting(int $codespaceId): bool
     {
         $existing = fetch_assoc(query("SELECT domain FROM codespace_domains WHERE codespace_id='$codespaceId' LIMIT 1"));
         if ($existing) {
             $domain = escape_string($existing['domain']);
             query("INSERT INTO codespace_domain_teardowns (domain) VALUES ('$domain')");
         }
+
+        return (bool) query("DELETE FROM codespace_domains WHERE codespace_id='$codespaceId'");
     }
 
     private function requireCodespace(Request $request, Response $response): ?array

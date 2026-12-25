@@ -1,12 +1,3 @@
-/**
- * CMS API Helper
- * 
- * Common functions for making requests to the Fringelo backend
- */
-
-/**
- * Make authenticated request to CMS backend
- */
 export async function cmsRequest(endpoint, options = {}, context) {
   const url = `${context.backendUrl}/${endpoint}`;
   
@@ -34,13 +25,20 @@ export async function cmsRequest(endpoint, options = {}, context) {
   try {
     const response = await fetch(url, fetchOptions);
     const text = await response.text();
-    
-    // If expectJson is false, return text as-is
+
+    if (!response.ok) {
+      let detail;
+      try {
+        const parsed = JSON.parse(text);
+        detail = parsed.error || parsed.message;
+      } catch {
+        detail = text.slice(0, 300);
+      }
+      throw new Error(typeof detail === 'string' && detail ? detail : `HTTP ${response.status}`);
+    }
     if (options.expectJson === false) {
       return text;
     }
-    
-    // Try to parse as JSON, if it fails return text
     try {
       return JSON.parse(text);
     } catch {
@@ -51,9 +49,6 @@ export async function cmsRequest(endpoint, options = {}, context) {
   }
 }
 
-/**
- * Format tool response
- */
 export function formatResponse(data, isError = false) {
   return {
     content: [{
@@ -64,9 +59,6 @@ export function formatResponse(data, isError = false) {
   };
 }
 
-/**
- * Format error response
- */
 export function formatError(message) {
   return formatResponse(`Error: ${message}`, true);
 }

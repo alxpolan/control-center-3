@@ -76,8 +76,24 @@ export const codespaceTools = [
     }
   },
   {
+    name: 'codespace_upload_url',
+    description: 'PREFERRED way to get code into a codespace when you can run shell commands: returns a one-time upload URL and a ready-to-run command that sends a whole local folder at once (any number of files, including images, fonts and videos), commits and pushes it, and with deploy:true also builds and deploys it. Write the project as local files first, then call this and run the command; do NOT send files one by one with codespace_create_file. The codespace must exist (codespace_create). The URL works once and expires after 15 minutes. Limits: 100 MB packed, 500 MB unpacked. node_modules, .git, symbolic links and .env files are skipped (set env vars with codespace_env_set). Uncommitted changes already in the codespace are committed first, so nothing is lost.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: projectProp,
+        codespace: codespaceProp,
+        deploy: { type: 'boolean', description: 'Also build and deploy right after the upload', default: false },
+        replace: { type: 'boolean', description: 'If true, the codespace becomes an exact copy of the uploaded folder: committed files that are missing from the upload are deleted. Use it only when you upload the complete project. If false (default), files are added or overwritten and nothing is deleted.', default: false },
+        message: { type: 'string', description: 'Commit message' },
+        directory: { type: 'string', description: 'Local folder to upload, used in the returned command (default: current directory)' }
+      },
+      required: ['project', 'codespace']
+    }
+  },
+  {
     name: 'codespace_create_file',
-    description: 'Create a new source file (with content) in an EXISTING codespace. The codespace must have been created with codespace_create first — if the given slug does not exist the call is rejected (no file is written). Parent folders are created as needed.',
+    description: 'Create one new text file in an EXISTING codespace. For several files, large files or binary files use codespace_upload_url instead. The codespace must have been created with codespace_create first — if the given slug does not exist the call is rejected (no file is written). Parent folders are created as needed.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -91,7 +107,7 @@ export const codespaceTools = [
   },
   {
     name: 'codespace_update_file',
-    description: 'Overwrite the contents of an existing source file in an existing codespace. Rejected if the codespace slug does not exist.',
+    description: 'Overwrite one existing text file in an existing codespace. For several files, large files or binary files use codespace_upload_url instead. Rejected if the codespace slug does not exist.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -398,6 +414,8 @@ export async function handleCodespaceTool(toolName, args, context) {
       return await listFiles(args, context);
     case 'codespace_read_file':
       return await readFile(args, context);
+    case 'codespace_upload_url':
+      return await createUploadUrl(args, context);
     case 'codespace_create_file':
       return await createFile(args, context);
     case 'codespace_update_file':
@@ -479,6 +497,42 @@ async function readFile(args, context) {
   try {
     const data = await cmsRequest(fileApi(args, `&action=read&file=${enc(args.path)}`), { method: 'GET' }, context);
     return formatResponse({ success: true, content: data.content, path: args.path });
+  } catch (error) {
+    return formatError(error.message);
+  }
+}
+
+function shellQuote(value) {
+  return `'${String(value).replace(/'/g, `'\\''`)}'`;
+}
+
+async function createUploadUrl(args, context) {
+  try {
+    const data = await cmsRequest('v2/codespaces/upload-url', {
+      method: 'POST',
+      contentType: 'application/json',
+      body: {
+        project: args.project,
+        codespace: args.codespace,
+        deploy: args.deploy === true,
+        replace: args.replace === true,
+        message: args.message || ''
+      }
+    }, context);
+    if (!data?.url) {
+      return formatError('The backend did not return an upload URL');
+    }
+    const directory = shellQuote(args.directory || '.');
+    return formatResponse({
+      success: true,
+      command: `COPYFILE_DISABLE=1 tar -czf - --exclude=.git --exclude=node_modules -C ${directory} . | curl -sS --fail-with-body -X PUT -H 'Content-Type: application/gzip' --data-binary @- '${data.url}'`,
+      url: data.url,
+      expiresInSeconds: data.expires_in,
+      maxBytes: data.max_bytes,
+      next: args.deploy === true
+        ? 'Run the command. Its JSON answer contains the deployment; poll codespace_list_deployments until READY or ERROR.'
+        : 'Run the command. It commits and pushes the files; call codespace_deploy to go live.'
+    });
   } catch (error) {
     return formatError(error.message);
   }
@@ -617,7 +671,10 @@ async function gitCommit(args, context) {
       contentType: 'application/json',
       body: { action: 'commit', message: args.message, files: args.files || [] }
     }, context);
-    return formatResponse({ success: true, message: 'Changes committed', commit: data.commit || data });
+    if (!data?.success) {
+      return formatError(data?.error || data?.message || 'Commit failed');
+    }
+    return formatResponse({ success: true, message: 'Changes committed', commit: data.commit });
   } catch (error) {
     return formatError(error.message);
   }
@@ -672,11 +729,14 @@ async function deployCodespace(args, context) {
           'Commit and push first (codespace_git_commit + codespace_git_push), or call codespace_deploy again with autoCommit:true.'
         );
       }
-      await cmsRequest(gitApi(args), {
+      const committed = await cmsRequest(gitApi(args), {
         method: 'POST',
         contentType: 'application/json',
         body: { action: 'commit', message: 'Auto-commit before deploy', files: [] }
       }, context);
+      if (!committed?.success) {
+        return formatError(committed?.error || 'Commit before deploy failed');
+      }
       await cmsRequest(gitApi(args), {
         method: 'POST',
         contentType: 'application/json',

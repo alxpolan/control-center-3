@@ -14,6 +14,7 @@ require_once __DIR__ . '/tables.routes.php';
 require_once __DIR__ . '/filesystem.routes.php';
 require_once __DIR__ . '/codespaces.routes.php';
 require_once __DIR__ . '/codespace-apis.routes.php';
+require_once __DIR__ . '/codespace-upload.routes.php';
 require_once __DIR__ . '/sidebar.routes.php';
 require_once __DIR__ . '/deployments.routes.php';
 require_once __DIR__ . '/roles.routes.php';

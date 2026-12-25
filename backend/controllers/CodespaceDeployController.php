@@ -29,35 +29,13 @@ class CodespaceDeployController
             return;
         }
 
-        $codespaceId = (int) $codespace['id'];
-        $bare = deploy_bare_repo($codespaceId);
-        $commit = '';
-        if (is_dir($bare)) {
-            $out = trim((string) shell_exec('git --git-dir=' . escapeshellarg($bare) . ' rev-parse HEAD 2>/dev/null'));
-            if ($out !== '') {
-                $commit = $out;
-            }
-        }
-
-        if ($commit === '') {
+        $deployment = deploy_queue($codespace['id']);
+        if (!$deployment) {
             $response->error('No committed code to deploy. Commit and push changes first.', 400);
             return;
         }
 
-        $config = deploy_get_config($codespaceId);
-        $runtime = ($config && $config['runtime'] === 'node') ? 'node' : 'static';
-        $deploymentId = deploy_create($codespaceId, $commit, $runtime);
-
-        $response->json([
-            'success' => true,
-            'deployment' => [
-                'uid' => (string) $deploymentId,
-                'url' => deploy_host($codespaceId),
-                'readyState' => 'QUEUED',
-                'created' => time() * 1000,
-                'inspectorUrl' => 'https://api.fringelo.com/v2/deploy-logs?deployment=' . $deploymentId . '&sig=' . deploy_log_sig($deploymentId)
-            ]
-        ]);
+        $response->json(['success' => true, 'deployment' => $deployment]);
     }
 
     public function list(Request $request, Response $response): void

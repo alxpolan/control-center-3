@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/../helpers/codespace_files.php';
+
 class CodespaceFilesController
 {
     private function resolve(Request $request): array
@@ -121,11 +123,8 @@ class CodespaceFilesController
 
     private function readProjectFile($projectPath, $file, $userID = null, $project = null): array
     {
-        $filePath = $projectPath . '/' . $file;
+        $filePath = CodespaceFiles::resolve($projectPath, $file);
 
-        // .monaco_apis (subscribed API SDKs, e.g. databaseSDK.js) is copied into the
-        // deploy build from a project-level directory, not the codespace's own data
-        // dir, so it's otherwise invisible to codespace_read_file — fall back to it.
         if ((!file_exists($filePath) || !is_file($filePath)) && $userID && $project && strpos($file, '.monaco_apis/') === 0) {
             $filePath = __DIR__ . '/../data/projects/' . $userID . '/' . $project . '/' . $file;
         }
@@ -148,7 +147,7 @@ class CodespaceFilesController
 
     private function writeFile($projectPath, $file, $content): array
     {
-        $filePath = $projectPath . '/' . $file;
+        $filePath = CodespaceFiles::resolve($projectPath, $file);
 
         $dir = dirname($filePath);
         if (!is_dir($dir)) {
@@ -170,7 +169,7 @@ class CodespaceFilesController
 
     private function createProjectFile($projectPath, $file, $content = ''): array
     {
-        $filePath = $projectPath . '/' . $file;
+        $filePath = CodespaceFiles::resolve($projectPath, $file);
 
         if (file_exists($filePath)) {
             throw new Exception('File already exists');
@@ -181,7 +180,7 @@ class CodespaceFilesController
 
     private function deleteFile($projectPath, $file): array
     {
-        $filePath = $projectPath . '/' . $file;
+        $filePath = CodespaceFiles::resolve($projectPath, $file);
 
         if (!file_exists($filePath)) {
             throw new Exception('File not found');
@@ -205,11 +204,7 @@ class CodespaceFilesController
 
     private function createProjectFolder($projectPath, $folderPath): array
     {
-        if (empty($folderPath) || strpos($folderPath, '..') !== false) {
-            throw new Exception('Invalid folder path');
-        }
-
-        $fullFolderPath = $projectPath . '/' . ltrim($folderPath, '/');
+        $fullFolderPath = CodespaceFiles::resolve($projectPath, $folderPath);
 
         if (is_dir($fullFolderPath)) {
             throw new Exception('Folder already exists');

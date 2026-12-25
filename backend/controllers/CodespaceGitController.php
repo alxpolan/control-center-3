@@ -1,9 +1,12 @@
 <?php
 
 require_once __DIR__ . '/../helpers/git.php';
+require_once __DIR__ . '/../helpers/codespace_files.php';
 
 class CodespaceGitController
 {
+    private bool $createdByCommit = false;
+
     private function resolve(Request $request): string
     {
         $userID = $request->userID;
@@ -13,7 +16,9 @@ class CodespaceGitController
         $codespaceID = requireExistingCodespace($userID, $project, $codespace);
         $projectPath = codespaceDataDir($codespaceID);
 
-        git_ensureRepo($projectPath, $codespaceID);
+        $isCommit = $request->method === 'POST' && $request->input('action', '') === 'commit';
+        $message = $isCommit ? trim((string) $request->input('message', '')) : '';
+        $this->createdByCommit = git_ensureRepo($projectPath, $codespaceID, $message ?: 'Initial commit') && $isCommit;
 
         return $projectPath;
     }
@@ -229,6 +234,10 @@ class CodespaceGitController
 
         list($diffCode) = git_exec($projectPath, ['diff', '--cached', '--quiet']);
         if ($diffCode === 0) {
+            if ($this->createdByCommit) {
+                return $this->headCommit($projectPath, $message);
+            }
+
             return [
                 'success' => false,
                 'error' => 'No changes to commit',
@@ -245,6 +254,11 @@ class CodespaceGitController
             ];
         }
 
+        return $this->headCommit($projectPath, $message);
+    }
+
+    private function headCommit($projectPath, $message): array
+    {
         list(, $sha) = git_exec($projectPath, ['rev-parse', 'HEAD']);
         $sha = trim($sha);
         $author = $this->gitAuthor($projectPath);
@@ -404,7 +418,7 @@ class CodespaceGitController
 
     private function getFileDiff($projectPath, $file): array
     {
-        $filePath = $projectPath . '/' . $file;
+        $filePath = CodespaceFiles::resolve($projectPath, $file);
         $currentContent = file_exists($filePath) ? file_get_contents($filePath) : '';
 
         list($code, $out) = git_exec($projectPath, ['show', 'HEAD:' . $file]);
@@ -458,7 +472,7 @@ class CodespaceGitController
             ];
         }
 
-        $filePath = $projectPath . '/' . $file;
+        $filePath = CodespaceFiles::resolve($projectPath, $file);
         if (file_exists($filePath)) {
             unlink($filePath);
         }
@@ -473,7 +487,7 @@ class CodespaceGitController
     {
         try {
             foreach ($conflicts as $file) {
-                $filePath = $projectPath . '/' . $file;
+                $filePath = CodespaceFiles::resolve($projectPath, $file);
                 if (file_exists($filePath)) {
                     $content = file_get_contents($filePath);
 

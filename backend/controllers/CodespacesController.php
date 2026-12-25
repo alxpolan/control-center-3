@@ -445,7 +445,7 @@ class CodespacesController
 
 function removeDomainFromCloudflare($domain)
 {
-    $result = cloudflare_deleteRecordByDomain($domain, 'CNAME');
+    $result = cloudflare_releaseDomain($domain);
 
     if ($result['success']) {
         error_log("Successfully removed domain $domain from Cloudflare");
