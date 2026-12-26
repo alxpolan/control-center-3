@@ -2,9 +2,6 @@
 require_once "head.php";
 $json = [];
 
-// Primary key of a table, resolved via information_schema. Never warns and
-// never returns null: falls back to the first column (then 'id') when the
-// lookup fails, e.g. on a different schema name or a table without PK.
 function mysql_table_pk($table, $columnsArray)
 {
     $res = query("SELECT `COLUMN_NAME` FROM `information_schema`.`COLUMNS` WHERE (`TABLE_SCHEMA` = 'control_center') AND (`TABLE_NAME` = '$table') AND (`COLUMN_KEY` = 'PRI')");
@@ -18,9 +15,6 @@ function mysql_table_pk($table, $columnsArray)
     return 'id';
 }
 
-// Relation fields (type 'relation') configured for a physical table, resolved
-// by scanning table_settings for the row whose project+table_name builds this
-// physical name. Returns [columnName => ['relatedTable' => physical name, 'relatedDisplayField' => column]].
 function mysql_relation_fields($physicalTableName)
 {
     $relations = [];
@@ -61,7 +55,6 @@ function mysql_relation_fields($physicalTableName)
     return $relations;
 }
 
-// LEFT JOIN clause + extra SELECT columns ("<field>_label") for a table's relation fields.
 function mysql_relation_join_sql($tbName, $relations)
 {
     $joinSql = '';
@@ -78,14 +71,7 @@ function mysql_relation_join_sql($tbName, $relations)
     return [$joinSql, $selectExtra];
 }
 
-if (isset($_POST['getTables']) && $_POST['getTables']) {
-    $tables = query("SHOW TABLES");
-    $i = 0;
-    foreach ($tables as $t) {
-        $json[$i][0] = $t['Tables_in_control_center'];
-        $i++;
-    }
-} elseif (isset($_POST['getDataById']) && isset($_POST['id']) && isset($_POST['project']) && isset($_POST['table'])) {
+if (isset($_POST['getDataById']) && isset($_POST['id']) && isset($_POST['project']) && isset($_POST['table'])) {
     $project = escape_string($_POST['project']);
     $table_name = escape_string($_POST['table']);
     $id = escape_string($_POST['id']);
@@ -138,9 +124,6 @@ if (isset($_POST['getTables']) && $_POST['getTables']) {
     $primary_key = mysql_table_pk($tbName, $columnsArray ?? []);
     $json['primary_key'] = $primary_key;
 
-    // Optional sorting: sort the FULL table in SQL so pagination
-    // (limit + load more) returns rows in the requested order.
-    // Column is whitelisted against the real table columns.
     $sort_column = "`$tbName`.`$primary_key`";
     $sort_direction = "ASC";
     if (isset($_POST['sort_column']) && in_array($_POST['sort_column'], $columnsArray ?? [])) {
@@ -151,7 +134,6 @@ if (isset($_POST['getTables']) && $_POST['getTables']) {
     }
     $order_by = "ORDER BY $sort_column $sort_direction, `$tbName`.`$primary_key` $sort_direction";
 
-    // Optional search: filter the FULL table in SQL across all columns.
     $search_sql = "";
     if (isset($_POST['search']) && trim($_POST['search']) !== '') {
         $term = escape_string(str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], trim($_POST['search'])));
@@ -222,7 +204,6 @@ if (isset($_POST['getTables']) && $_POST['getTables']) {
 
     $primary_key = mysql_table_pk($tbName, $columnsArray ?? []);
 
-    // Same ordering as getTableByName so follow-up pages continue the sort order.
     $sort_column = "`$tbName`.`$primary_key`";
     $sort_direction = "ASC";
     if (isset($_POST['sort_column']) && in_array($_POST['sort_column'], $columnsArray ?? [])) {
@@ -233,7 +214,6 @@ if (isset($_POST['getTables']) && $_POST['getTables']) {
     }
     $order_by = "ORDER BY $sort_column $sort_direction, `$tbName`.`$primary_key` $sort_direction";
 
-    // Same search filter as getTableByName so paging continues the filtered set.
     $search_sql = "";
     if (isset($_POST['search']) && trim($_POST['search']) !== '') {
         $term = escape_string(str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], trim($_POST['search'])));
@@ -314,8 +294,6 @@ if (isset($_POST['getTables']) && $_POST['getTables']) {
             $primaryKey = mysql_table_pk($tableName, $columnsArray);
 
             if (isset($_POST['keyValue']) && $_POST['keyValue'] !== '') {
-                // Preferred: address the row by primary key value.
-                // Stable under sorting, searching and pagination.
                 $keyValue = escape_string($_POST['keyValue']);
                 $exists = query("SELECT 1 FROM `$tableName` WHERE `$primaryKey` = '$keyValue' LIMIT 1");
                 if ($exists && mysqli_num_rows($exists) > 0) {
@@ -328,7 +306,6 @@ if (isset($_POST['getTables']) && $_POST['getTables']) {
                     $json['error'] = "Row not found.";
                 }
             } elseif (isset($_POST['rowIndex'])) {
-                // Legacy fallback: resolve the row by position in default order.
                 $rowIndex = (int) $_POST['rowIndex'];
                 $primaryKeyValue = fetch_assoc(query("SELECT `$primaryKey` FROM `$tableName` LIMIT $rowIndex, 1"))[$primaryKey];
                 if (query("UPDATE `$tableName` SET $fieldName = '$newValue' WHERE `$primaryKey` = '$primaryKeyValue'")) {

@@ -2,9 +2,6 @@
 
 class PagesController
 {
-    /**
-     * GET /v2/pages/check?url=...
-     */
     public function check(Request $request, Response $response): void
     {
         $url = $request->input('url', '');
@@ -16,7 +13,6 @@ class PagesController
 
         $url = trim($url, '/');
 
-        // 1. Check control_center_pages
         $escapedUrl = escape_string($url);
         $result = query("SELECT * FROM control_center_pages WHERE url='$escapedUrl'");
         if ($result && mysqli_num_rows($result) > 0) {
@@ -35,7 +31,6 @@ class PagesController
             return;
         }
 
-        // 2. Check form pages: project/{link}/tables/{table_name} or .../edit
         if (preg_match('#^project/([^/]+)/tables/([^/]+?)(/edit)?$#', $url, $m)) {
             $projectLink = escape_string($m[1]);
             $tableName = escape_string($m[2]);
@@ -61,7 +56,6 @@ class PagesController
             }
         }
 
-        // 6. Check project management routes
         if (preg_match('#^project/([^/]+)/(manage|new)/(codespaces|codespace|tables|table|apis)$#', $url, $m)) {
             $projectLink = escape_string($m[1]);
             $action = $m[2];
@@ -87,7 +81,6 @@ class PagesController
             }
         }
 
-        // 7. Check API dashboard routes: project/{link}/apis/{slug}
         if (preg_match('#^project/([^/]+)/apis/([^/]+)$#', $url, $m)) {
             $projectLink = escape_string($m[1]);
             $apiSlug = escape_string($m[2]);
@@ -116,7 +109,6 @@ class PagesController
             }
         }
 
-        // 8. Check codespace routes: project/{link}/codespace/{slug}
         if (preg_match('#^project/([^/]+)/codespace/([^/]+)$#', $url, $m)) {
             $projectLink = escape_string($m[1]);
             $codespaceSlug = escape_string($m[2]);
@@ -138,26 +130,6 @@ class PagesController
                         'title' => $c['name'] . ' - Monaco Editor',
                         'html' => '',
                         'pageID' => 'codespace_monaco_' . $c['id'],
-                    ]
-                ]);
-                return;
-            }
-        }
-
-        if (preg_match('#^database/table/([^/]+)$#', $url, $m)) {
-            $tableName = escape_string($m[1]);
-            $tables = query("SHOW TABLES LIKE '$tableName'");
-            if ($tables && mysqli_num_rows($tables) > 0) {
-                $response->json([
-                    'exists' => true,
-                    'page' => [
-                        'id' => 'table_' . $tableName,
-                        'url' => $url,
-                        'showTitle' => true,
-                        'icon' => 'grid-outline',
-                        'title' => $tableName,
-                        'html' => '',
-                        'pageID' => 'table_' . $tableName,
                     ]
                 ]);
                 return;

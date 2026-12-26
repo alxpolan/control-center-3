@@ -3,7 +3,6 @@ import { RouteRecordRaw } from "vue-router";
 import LogIn from "../views/LogIn.vue";
 import LogInVerification from "../views/LogInVerification.vue";
 import DatabasesView from "../views/Databases.vue";
-import TableDetail from "../views/TableDetail.vue";
 import MyAccount from "../views/MyAccount.vue";
 
 const routes: Array<RouteRecordRaw> = [
@@ -38,10 +37,6 @@ const routes: Array<RouteRecordRaw> = [
   {
     path: "/database",
     component: DatabasesView,
-  },
-  {
-    path: "/database/table/:name",
-    component: TableDetail,
   },
   {
     path: "/my-account",
