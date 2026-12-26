@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/../triggers.php';
+require_once __DIR__ . '/../helpers/project.php';
 
 class TablesController
 {
@@ -82,10 +83,6 @@ class TablesController
         return 'fk_' . substr($tableName . '_' . $column, 0, 55);
     }
 
-    /**
-     * Relation fields configured for a project's table, keyed by sanitized column name.
-     * @return array<string, array{relatedTable: string, relatedDisplayField: string}>
-     */
     private static function getRelationMap(string $project, string $shortTableName): array
     {
         $map = [];
@@ -130,10 +127,6 @@ class TablesController
         return null;
     }
 
-    /**
-     * POST /v2/tables
-     * Create a new form
-     */
     public function create(Request $request, Response $response): void
     {
         $tableJSON = $request->input('table');
@@ -200,10 +193,6 @@ class TablesController
         $response->json(['success' => true, 'message' => 'Form settings saved']);
     }
 
-    /**
-     * GET /v2/tables/single
-     * Get a single form definition
-     */
     public function get(Request $request, Response $response): void
     {
         $tableName = escape_string($request->input('table'));
@@ -227,10 +216,6 @@ class TablesController
         }
     }
 
-    /**
-     * GET /v2/tables/data
-     * Get form table data
-     */
     public function getData(Request $request, Response $response): void
     {
         $shortTableName = self::sanitizeName(escape_string($request->input('table')));
@@ -264,10 +249,6 @@ class TablesController
         $response->json($json);
     }
 
-    /**
-     * GET /v2/tables/list
-     * Get all forms for a project
-     */
     public function list(Request $request, Response $response): void
     {
         $project = escape_string($request->input('project'));
@@ -290,10 +271,6 @@ class TablesController
         $response->json($json);
     }
 
-    /**
-     * POST /v2/tables/submit
-     * Submit form data
-     */
     public function submit(Request $request, Response $response): void
     {
         $form = json_decode($request->input('table'), true);
@@ -346,10 +323,6 @@ class TablesController
         }
     }
 
-    /**
-     * DELETE /v2/tables/entry/{id}
-     * Delete a form entry
-     */
     public function deleteEntry(Request $request, Response $response): void
     {
         $id = escape_string($request->params['id']);
@@ -375,10 +348,6 @@ class TablesController
         }
     }
 
-    /**
-     * PUT /v2/tables/entry/{id}
-     * Update a form entry
-     */
     public function updateEntry(Request $request, Response $response): void
     {
         $id = escape_string($request->params['id']);
@@ -426,10 +395,6 @@ class TablesController
         }
     }
 
-    /**
-     * GET /v2/tables/exists
-     * Check if a form exists
-     */
     public function exists(Request $request, Response $response): void
     {
         $tableName = escape_string($request->input('table_name'));
@@ -446,10 +411,6 @@ class TablesController
         $response->json(['exists' => $exists]);
     }
 
-    /**
-     * POST /v2/tables/rename
-     * Rename a form
-     */
     public function rename(Request $request, Response $response): void
     {
         $oldTableName = escape_string($request->input('old_table_name'));
@@ -512,10 +473,6 @@ class TablesController
         mysqli_autocommit($GLOBALS['con'], true);
     }
 
-    /**
-     * PUT /v2/tables/structure
-     * Update form structure
-     */
     public function updateStructure(Request $request, Response $response): void
     {
         $tableJSON = $request->input('table');
@@ -582,10 +539,6 @@ class TablesController
         mysqli_autocommit($GLOBALS['con'], true);
     }
 
-    /**
-     * GET /v2/tables/schema
-     * Get form schema
-     */
     public function getSchema(Request $request, Response $response): void
     {
         $tableName = escape_string($request->input('table_name'));
@@ -623,10 +576,6 @@ class TablesController
         }
     }
 
-    /**
-     * GET /v2/tables/entry/{id}
-     * Get a single form entry
-     */
     public function getEntry(Request $request, Response $response): void
     {
         $entryId = escape_string($request->params['id']);
@@ -653,10 +602,6 @@ class TablesController
         }
     }
 
-    /**
-     * GET /v2/tables/tables
-     * Get all tables for a project
-     */
     public function getTables(Request $request, Response $response): void
     {
         $project = escape_string($request->input('project'));
@@ -666,6 +611,25 @@ class TablesController
             return;
         }
 
+        $response->json(['success' => true, 'tables' => self::tablesOfProject($project)]);
+    }
+
+    public function getAllTables(Request $request, Response $response): void
+    {
+        $projects = [];
+        foreach (getUserProjectsByUserID($request->userID) as $project) {
+            $projects[] = [
+                'name' => $project['name'],
+                'link' => $project['link'],
+                'tables' => self::tablesOfProject(escape_string($project['link'])),
+            ];
+        }
+
+        $response->json(['success' => true, 'projects' => $projects]);
+    }
+
+    private static function tablesOfProject(string $project): array
+    {
         $tablesQuery = query("SELECT table_name, table_json, created_at FROM table_settings WHERE project='$project' ORDER BY created_at DESC");
         $tables = [];
 
@@ -697,13 +661,9 @@ class TablesController
             ];
         }
 
-        $response->json(['success' => true, 'tables' => $tables]);
+        return $tables;
     }
 
-    /**
-     * DELETE /v2/tables/table
-     * Drop a form table
-     */
     public function dropTable(Request $request, Response $response): void
     {
         $tableName = escape_string($request->input('table_name'));
@@ -739,10 +699,6 @@ class TablesController
         mysqli_autocommit($GLOBALS['con'], true);
     }
 
-    /**
-     * GET /v2/tables/tables-from-project
-     * Get tables from a source project for import
-     */
     public function getTablesFromProject(Request $request, Response $response): void
     {
         $sourceProject = escape_string($request->input('source_project'));
@@ -769,10 +725,6 @@ class TablesController
         $response->json($tables);
     }
 
-    /**
-     * POST /v2/tables/import
-     * Import table from another project
-     */
     public function importTable(Request $request, Response $response): void
     {
         $sourceProject = escape_string($request->input('source_project'));
@@ -880,10 +832,6 @@ class TablesController
         }
     }
 
-    /**
-     * GET /v2/tables/relation-options
-     * Search rows of a relation field's related table, for the picker UI
-     */
     public function getRelationOptions(Request $request, Response $response): void
     {
         $project = escape_string($request->input('project'));
@@ -937,10 +885,6 @@ class TablesController
         $response->json(['success' => true, 'values' => $values]);
     }
 
-    /**
-     * GET /v2/tables/export/csv
-     * Export form data as CSV
-     */
     public function exportCSV(Request $request, Response $response): void
     {
         $tableName = escape_string($request->input('table_name'));
@@ -992,10 +936,6 @@ class TablesController
         $response->download($content, $tableName . '_export_' . date('Y-m-d') . '.csv', 'text/csv; charset=utf-8');
     }
 
-    /**
-     * GET /v2/tables/export/excel
-     * Export form data as Excel (XLSX)
-     */
     public function exportExcel(Request $request, Response $response): void
     {
         $tableName = escape_string($request->input('table_name'));

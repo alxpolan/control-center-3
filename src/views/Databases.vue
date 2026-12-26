@@ -29,9 +29,9 @@
 
         <template v-else>
           <DataCard v-for="project in visibleProjects" :key="project.link" class="project-card" :title="project.name"
-            :subtitle="project.failed ? 'Tables could not be loaded' : `${project.tables.length} table${project.tables.length !== 1 ? 's' : ''}`"
+            :subtitle="`${project.tables.length} table${project.tables.length !== 1 ? 's' : ''}`"
             noPadding>
-            <div v-if="project.tables.length" class="tables-grid">
+            <div class="tables-grid">
               <component :is="table.exists ? 'router-link' : 'div'" v-for="table in project.tables" :key="table.name"
                 class="table-card" :class="{ missing: !table.exists }"
                 :to="table.exists ? `/project/${project.link}/tables/${table.name}` : undefined">
@@ -100,7 +100,7 @@ export default defineComponent({
           if (!term || project.name.toLowerCase().includes(term)) return project;
           return { ...project, tables: project.tables.filter((table) => table.name.toLowerCase().includes(term)) };
         })
-        .filter((project) => project.tables.length || (project.failed && !term));
+        .filter((project) => project.tables.length);
     },
   },
   created() {
@@ -111,23 +111,13 @@ export default defineComponent({
       this.loading = true;
       this.error = "";
       try {
-        const { data } = await this.$axios.get("v2/projects");
-        const projects = await Promise.all(data.map((project) => this.loadTables(project)));
-        this.projects = projects.sort((a, b) => a.name.localeCompare(b.name));
+        const { data } = await this.$axios.get("v2/tables/all");
+        this.projects = data.projects.sort((a, b) => a.name.localeCompare(b.name));
       } catch (error) {
         console.error("Error loading projects:", error);
-        this.error = "Your projects could not be loaded.";
+        this.error = "Your tables could not be loaded.";
       } finally {
         this.loading = false;
-      }
-    },
-    async loadTables({ name, link }) {
-      try {
-        const { data } = await this.$axios.get("v2/tables/tables", { params: { project: link } });
-        return { name, link, tables: data.tables, failed: false };
-      } catch (error) {
-        console.error(`Error loading tables of ${link}:`, error);
-        return { name, link, tables: [], failed: true };
       }
     },
   },
