@@ -20,7 +20,7 @@ class AuthController
             . "</div></body></html>";
     }
 
-    private function loginSuccessResponse(array $data, string $jwt_secret): array
+    public function loginSuccessResponse(array $data, string $jwt_secret): array
     {
         $payload = [
             'sub' => $data['userID'],

@@ -62,6 +62,8 @@
             </div>
           </div>
 
+          <PasskeysCard />
+
           <div class="security-card">
             <div class="card-header">
               <div class="header-icon">
@@ -179,10 +181,11 @@ import { defineComponent } from "vue";
 import PageTitle from "@/components/PageTitle.vue";
 import SiteTitle from "@/components/SiteTitle.vue";
 import ActionButton from "@/components/ActionButton.vue";
+import PasskeysCard from "@/components/PasskeysCard.vue";
 import { getUserData } from "@/userData";
 
 export default defineComponent({
-  components: { PageTitle, SiteTitle, ActionButton },
+  components: { PageTitle, SiteTitle, ActionButton, PasskeysCard },
   data() {
     return {
       user: {},

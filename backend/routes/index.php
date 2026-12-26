@@ -25,6 +25,7 @@ require_once __DIR__ . '/tools.routes.php';
 require_once __DIR__ . '/modules.routes.php';
 require_once __DIR__ . '/install.routes.php';
 require_once __DIR__ . '/auth.routes.php';
+require_once __DIR__ . '/passkeys.routes.php';
 require_once __DIR__ . '/github.routes.php';
 require_once __DIR__ . '/components.routes.php';
 require_once __DIR__ . '/deploy-logs.routes.php';

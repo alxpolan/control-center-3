@@ -97,23 +97,16 @@
               </div>
 
               <div class="social-buttons">
+                <button v-if="passkeysSupported" type="button" :disabled="passkeyBusy" @click="loginWithPasskey()"
+                  class="social-button">
+                  <ion-icon name="key-outline" class="social-icon"></ion-icon>
+                  Passkey
+                </button>
+
                 <button @click="continueWithGoogle()" class="social-button google-button">
                   <img height="24" src="/assets/g-logo3.png" alt="Google" class="social-icon" />
                   Google
                 </button>
-
-                <!--
-                <button @click="loginWM" class="social-button microsoft-button">
-                  <svg height="18" aria-hidden="true" viewBox="0 0 25 25" fill="none" xmlns="http://www.w3.org/2000/svg"
-                    class="social-icon">
-                    <path d="M11.5216 0.5H0V11.9067H11.5216V0.5Z" fill="#f25022"></path>
-                    <path d="M24.2418 0.5H12.7202V11.9067H24.2418V0.5Z" fill="#7fba00"></path>
-                    <path d="M11.5216 13.0933H0V24.5H11.5216V13.0933Z" fill="#00a4ef"></path>
-                    <path d="M24.2418 13.0933H12.7202V24.5H24.2418V13.0933Z" fill="#ffb900"></path>
-                  </svg>
-                  Microsoft
-                </button>
-                -->
               </div>
             </form>
             <div class="footer-section">
@@ -134,6 +127,7 @@ import qs from "qs";
 import { defineComponent } from "vue";
 import { GoogleAuth } from "@codetrix-studio/capacitor-google-auth";
 import { msalInstance } from "@/msalConfig";
+import { passkeyErrorMessage, passkeysSupported, signInWithPasskey } from "@/utils/passkeys";
 
 try {
   GoogleAuth.initialize({
@@ -168,10 +162,25 @@ export default defineComponent({
       g_password: "",
       g_confirmPassword: "",
       loginWith: "",
+      passkeysSupported: passkeysSupported(),
+      passkeyBusy: false,
     };
   },
   components: {},
   methods: {
+    async loginWithPasskey() {
+      this.passkeyBusy = true;
+      this.errorMessage = "";
+      try {
+        const result = await signInWithPasskey();
+        localStorage.setItem("token", result.token);
+        location.href = result.assigned_project ? `/project/${result.assigned_project}` : "/";
+      } catch (error) {
+        this.errorMessage = passkeyErrorMessage(error);
+      } finally {
+        this.passkeyBusy = false;
+      }
+    },
     async continueWithGoogle() {
       try {
         this.user = await GoogleAuth.signIn();
