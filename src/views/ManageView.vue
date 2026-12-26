@@ -66,6 +66,9 @@
                 <button class="icon-btn edit-btn" @click="editProject(project)" title="Edit Project">
                   <ion-icon name="pencil-outline"></ion-icon>
                 </button>
+                <button class="icon-btn" @click="openDuplicate(project)" title="Duplicate Project">
+                  <ion-icon name="copy-outline"></ion-icon>
+                </button>
                 <button class="icon-btn delete-btn" @click="confirmDelete(project)" title="Delete Project">
                   <ion-icon name="trash-outline"></ion-icon>
                 </button>
@@ -119,6 +122,24 @@
           </ActionButton>
           <ActionButton variant="primary" @click="updateProject">
             Update Project
+          </ActionButton>
+        </template>
+      </AppModal>
+      <AppModal v-model="duplicateModal.show" title="Duplicate Project">
+        <p>Copies tables with their data, files, codespaces, settings and members of
+          <strong>"{{ duplicateModal.project?.name }}"</strong>. Domains are not copied.</p>
+        <div class="form-group">
+          <label for="duplicate-project-name">New Project Name</label>
+          <input id="duplicate-project-name" type="text" v-model="duplicateModal.name" class="form-input"
+            :disabled="duplicateModal.busy" @keyup.enter="duplicateProject">
+        </div>
+        <template #footer>
+          <ActionButton @click="duplicateModal.show = false">
+            Cancel
+          </ActionButton>
+          <ActionButton variant="primary" @click="duplicateProject"
+            :disabled="duplicateModal.busy || !duplicateModal.name.trim()">
+            {{ duplicateModal.busy ? 'Duplicating...' : 'Duplicate' }}
           </ActionButton>
         </template>
       </AppModal>
@@ -187,6 +208,12 @@ export default defineComponent({
       deleteModal: {
         show: false,
         project: null
+      },
+      duplicateModal: {
+        show: false,
+        busy: false,
+        project: null,
+        name: ''
       }
     };
   },
@@ -228,7 +255,6 @@ export default defineComponent({
       this.loading = true;
       try {
         const response = await this.$axios.get("v2/projects/");
-        // Add hidden property to each project (default false for now)
         this.projects = response.data.map(project => ({
           ...project,
           hidden: project.hidden || false
@@ -262,7 +288,6 @@ export default defineComponent({
         this.showCreateModal = false;
         this.newProject = { name: '', icon: '' };
         await this.loadProjects();
-        //this.$emit("updateSidebar");
         this.emitter.emit("updateSidebar");
       } catch (error) {
         console.error('Error creating project:', error);
@@ -279,7 +304,6 @@ export default defineComponent({
     },
     async updateProject() {
       try {
-        // Note: We'll need to add this endpoint to the backend
         await this.$axios.put(
           `v2/projects/${this.editingProject.id}`,
           {
@@ -291,7 +315,6 @@ export default defineComponent({
         alert("Project updated successfully");
         this.showEditModal = false;
         await this.loadProjects();
-        //this.$emit("updateSidebar");
         this.emitter.emit("updateSidebar");
       } catch (error) {
         console.error('Error updating project:', error);
@@ -300,7 +323,6 @@ export default defineComponent({
     },
     async toggleProjectVisibility(project) {
       try {
-        // Note: We'll need to add this endpoint to the backend
         await this.$axios.put(
           `v2/projects/${project.id}/visibility`,
           {
@@ -309,11 +331,35 @@ export default defineComponent({
         );
 
         project.hidden = !project.hidden;
-        //this.$emit("updateSidebar");
         this.emitter.emit("updateSidebar");
       } catch (error) {
         console.error('Error toggling project visibility:', error);
         alert("Error updating project visibility");
+      }
+    },
+    openDuplicate(project) {
+      if (this.duplicateModal.busy) {
+        this.duplicateModal.show = true;
+        return;
+      }
+      this.duplicateModal = { show: true, busy: false, project, name: `${project.name} Copy` };
+    },
+    async duplicateProject() {
+      const { project, name, busy } = this.duplicateModal;
+      if (busy || !name.trim()) return;
+
+      this.duplicateModal.busy = true;
+      try {
+        const { data } = await this.$axios.post(`v2/projects/${project.link}/duplicate`, { projectName: name.trim() });
+        this.duplicateModal.show = false;
+        await this.loadProjects();
+        this.emitter.emit("updateSidebar");
+        alert(["Project duplicated", ...(data.warnings || [])].join("\n"));
+      } catch (error) {
+        console.error('Error duplicating project:', error);
+        alert(error.response?.data?.message || error.response?.data?.error || "Error duplicating project");
+      } finally {
+        this.duplicateModal.busy = false;
       }
     },
     confirmDelete(project) {
@@ -332,7 +378,6 @@ export default defineComponent({
         this.projects = this.projects.filter(p => p.id !== this.deleteModal.project.id);
         this.deleteModal.show = false;
         this.deleteModal.project = null;
-        //this.$emit("updateSidebar");
         this.emitter.emit("updateSidebar");
       } catch (error) {
         console.error('Error deleting project:', error);
@@ -342,7 +387,6 @@ export default defineComponent({
     info(project) {
       location.href = `/project/${project.link}/info`;
     },
-    // Legacy method for compatibility
     submit(icon, name) {
       this.newProject.icon = icon;
       this.newProject.name = name;

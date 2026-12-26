@@ -1,15 +1,14 @@
 <?php
 
 require_once __DIR__ . '/../helpers/project.php';
+require_once __DIR__ . '/../helpers/project_duplicator.php';
 
 class ProjectsController
 {
-
     public function getUserProjects(Request $request, Response $response): void
     {
         $response->json(getUserProjectsByUserID($request->userID));
     }
-
 
     public function getAll(Request $request, Response $response): void
     {
@@ -20,7 +19,6 @@ class ProjectsController
         }
         $response->success(['projects' => $list]);
     }
-
 
     public function getForImport(Request $request, Response $response): void
     {
@@ -34,7 +32,6 @@ class ProjectsController
         $response->json($projects);
     }
 
-
     public function getByLink(Request $request, Response $response): void
     {
         $project = getProjectByLink(escape_string($request->params['link']));
@@ -44,7 +41,6 @@ class ProjectsController
         }
         $response->success($project);
     }
-
 
     public function getInfo(Request $request, Response $response): void
     {
@@ -61,7 +57,6 @@ class ProjectsController
         ]);
     }
 
-
     public function getUsers(Request $request, Response $response): void
     {
         $project = getProjectByLink(escape_string($request->params['link']));
@@ -72,7 +67,6 @@ class ProjectsController
         $response->success(['users' => getUsersByProjectID($project['projectID'])]);
     }
 
-
     public function getViews(Request $request, Response $response): void
     {
         $project = getProjectByLink(escape_string($request->params['link']));
@@ -82,7 +76,6 @@ class ProjectsController
         }
         $response->success(['views' => getProjectViewsByProjectID($project['projectID'])]);
     }
-
 
     public function checkPermissions(Request $request, Response $response): void
     {
@@ -98,7 +91,6 @@ class ProjectsController
             $response->error('permission', 200);
         }
     }
-
 
     public function create(Request $request, Response $response): void
     {
@@ -168,6 +160,37 @@ class ProjectsController
         }
     }
 
+    public function duplicate(Request $request, Response $response): void
+    {
+        $source = getProjectByLink($request->params['link']);
+        if (!$source || !checkUserProjectPermission($request->userID, $source['projectID'])) {
+            $response->error('Project not found', 404);
+            return;
+        }
+
+        $name = trim((string) $request->input('projectName', ''));
+        if ($name === '') {
+            $response->error('projectName is required', 400);
+            return;
+        }
+
+        $link = str_replace("\\", "", createLink($name));
+        if ($link === '' || projectExists(escape_string($name))) {
+            $response->error('A project with this name already exists', 409);
+            return;
+        }
+
+        set_time_limit(0);
+        ignore_user_abort(true);
+
+        try {
+            $result = (new ProjectDuplicator($source))->duplicate($name, $link);
+            $response->success($result, 'The project was duplicated.');
+        } catch (Throwable $e) {
+            error_log('Project duplication failed: ' . $e->getMessage());
+            $response->error('Duplication failed: ' . $e->getMessage(), 500);
+        }
+    }
 
     public function update(Request $request, Response $response): void
     {
@@ -205,7 +228,6 @@ class ProjectsController
         }
     }
 
-
     public function delete(Request $request, Response $response): void
     {
         $id = escape_string($request->params['id']);
@@ -216,7 +238,6 @@ class ProjectsController
             $response->error('Failed to delete project', 500);
         }
     }
-
 
     public function toggleVisibility(Request $request, Response $response): void
     {
@@ -247,7 +268,6 @@ class ProjectsController
             $response->error('Failed to update project visibility', 500);
         }
     }
-
 
     public function addUser(Request $request, Response $response): void
     {
